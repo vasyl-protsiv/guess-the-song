@@ -1,11 +1,8 @@
+use game::RoomState;
 use librespot::{
     connect::{ConnectConfig, LoadRequest, LoadRequestOptions, Spirc},
-    core::{
-        authentication::Credentials, config::SessionConfig, session::Session, spotify_id::SpotifyId,
-    },
-    discovery::DeviceType,
-    metadata::{Album, Metadata},
-    oauth::{OAuthClientBuilder, get_access_token},
+    core::{authentication::Credentials, config::SessionConfig, session::Session},
+    oauth::OAuthClientBuilder,
     playback::{
         audio_backend,
         config::{AudioFormat, PlayerConfig},
@@ -13,9 +10,11 @@ use librespot::{
         player::Player,
     },
 };
-use std::env;
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 use tokio::join;
+use tower_http::services::ServeDir;
+use tracing::info;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +29,7 @@ struct TokenResponse {
 struct SpotifySecrets {
     client_id: String,
     client_secret: String,
+    token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -41,6 +41,12 @@ fn load_secrets() -> anyhow::Result<Secrets> {
     let data = std::fs::read_to_string("Secrets.toml")?;
     let secrets = toml::from_str::<Secrets>(&data)?;
     Ok(secrets)
+}
+
+fn update_secrets(secrets: &Secrets) -> anyhow::Result<()> {
+    let toml = toml::to_string(secrets)?;
+    std::fs::write("Secrets.toml", toml)?;
+    Ok(())
 }
 
 // async fn get_access_token(secrets: &SpotifySecrets) -> anyhow::Result<String> {
@@ -62,27 +68,217 @@ fn load_secrets() -> anyhow::Result<Secrets> {
 //     Ok(token_response.access_token)
 // }
 
+use axum::{
+    Router,
+    extract::{
+        ConnectInfo, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    response::{Html, IntoResponse},
+    routing::{get, post},
+};
+use futures::{
+    sink::SinkExt,
+    stream::{SplitSink, SplitStream, StreamExt},
+};
+use std::{collections::HashMap, net::SocketAddr, sync::Mutex};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+pub mod game;
+pub mod protocol;
+
+#[derive(Clone)]
+struct AppState {
+    // room: Arc<Mutex<Room>>,
+    // room: Arc<Mutex<RoomState>>,
+    room: Arc<Mutex<RoomState>>,
+    clients: Arc<Mutex<Vec<mpsc::UnboundedSender<protocol::ClientBoundPacket>>>>,
+    spirc: Arc<Spirc>,
+}
+
+#[derive(Debug, PartialEq)]
+enum ClientState {
+    Connected,
+    Joined { username: String },
+}
+
+impl AppState {
+    async fn handle_socket(self, stream: WebSocket, remote: SocketAddr) {
+        tracing::info!(%remote, "ws client connected");
+        let mut client_state = ClientState::Connected;
+        let (mut sender_ws, mut receiver_ws) = stream.split();
+        let (this_client_tx, mut this_client_rx) =
+            mpsc::unbounded_channel::<protocol::ClientBoundPacket>();
+
+        tokio::spawn(async move {
+            while let Some(msg) = this_client_rx.recv().await {
+                let json = serde_json::to_string(&msg).unwrap();
+                info!(?msg, "sending");
+                if sender_ws.send(Message::Text(json.into())).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        while let Some(Ok(msg)) = receiver_ws.next().await {
+            info!(?msg, "msg");
+            match msg {
+                Message::Text(json) => {
+                    let Ok(packet) =
+                        serde_json::from_str::<protocol::ServerBoundPacket>(json.as_str())
+                    else {
+                        tracing::warn!(?json, "failed to parse packet");
+                        return;
+                    };
+                    info!(?packet, "packet received");
+
+                    let mut game = self.room.lock().unwrap();
+                    let mut clients = self.clients.lock().unwrap();
+
+                    if let protocol::ServerBoundPacket::Join(ref join) = packet
+                        && ClientState::Connected == client_state
+                    {
+                        clients.push(this_client_tx.clone());
+                        game.add_player(join.username.clone());
+                        for client in clients.iter_mut() {
+                            let packet = protocol::PlayerJoined {
+                                username: join.username.clone(),
+                            };
+                            client
+                                .send(protocol::ClientBoundPacket::PlayerJoined(packet))
+                                .unwrap();
+                        }
+                        client_state = ClientState::Joined {
+                            username: join.username.clone(),
+                        }
+                    } else if let ClientState::Joined { username } = &client_state {
+                        match packet {
+                            protocol::ServerBoundPacket::Buzz(_) => {
+                                self.spirc
+                                    .pause()
+                                    .inspect_err(|e| tracing::error!(?e, "failed to pause"))
+                                    .ok();
+                                for client in clients.iter_mut() {
+                                    let ts = std::time::SystemTime::now()
+                                        .duration_since(UNIX_EPOCH)
+                                        .expect("system time before unix epoch")
+                                        .as_millis()
+                                        as i64;
+                                    let packet = protocol::PlayerBuzzed {
+                                        username: username.clone(),
+                                        timestamp: ts,
+                                    };
+                                    client
+                                        .send(protocol::ClientBoundPacket::PlayerBuzzed(packet))
+                                        .unwrap();
+                                }
+                            }
+                            protocol::ServerBoundPacket::SubmitScore(submit_score) => {
+                                match game.update_score(
+                                    &submit_score.player,
+                                    submit_score.round,
+                                    submit_score.score,
+                                ) {
+                                    Ok(scores) => {
+                                        for client in clients.iter_mut() {
+                                            let packet = protocol::UpdateScore {
+                                                score: scores.clone(),
+                                                player: submit_score.player.clone(),
+                                            };
+                                            client
+                                                .send(protocol::ClientBoundPacket::UpdateScore(
+                                                    packet,
+                                                ))
+                                                .unwrap();
+                                        }
+                                    }
+                                    Err(e) => tracing::error!(%e),
+                                }
+                            }
+                            protocol::ServerBoundPacket::StartRound(start_round) => {
+                                let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
+                                self.spirc.activate().unwrap();
+                                self.spirc
+                                    .load(LoadRequest::from_context_uri(
+                                        // context_uri,
+                                        playlist_uri.into(),
+                                        LoadRequestOptions {
+                                            start_playing: true,
+                                            seek_to: 5000,
+                                            context_options: None,
+                                            playing_track: None,
+                                        },
+                                    ))
+                                    .unwrap();
+
+                                let round = game.rounds.len();
+                                game.new_round();
+                                for client in clients.iter_mut() {
+                                    let packet = protocol::RoundStart {
+                                        round: round as i32,
+                                    };
+                                    client
+                                        .send(protocol::ClientBoundPacket::RoundStart(packet))
+                                        .unwrap();
+                                }
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        tracing::warn!(?packet, ?client_state, "unexpected packet in client state")
+                    }
+                }
+                Message::Ping(bytes) => info!(?bytes, "got ping from client ws"),
+                Message::Close(close_frame) => {
+                    tracing::info!(%remote, ?close_frame, "connection closed")
+                }
+                packet => tracing::warn!(?packet, "unexpected packet"),
+            }
+        }
+    }
+}
+
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+) -> impl IntoResponse {
+    info!(%remote, "ws handler");
+    // ws.on_upgrade(|socket| handle_socket(socket, state))
+    ws.on_upgrade(move |socket| state.handle_socket(socket, remote))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    let secrets = load_secrets()?;
-    // let token = get_access_token(&secrets.spotify).await?;
-    // println!("token: {}", token);
-    // let token = get_access_token(
-    //     &secrets.spotify.client_id,
-    //     "http://127.0.0.1:8080/spotify_callback",
-    //     vec!["streaming"],
-    // )?;
-    // let client = OAuthClientBuilder::new(
-    //     &secrets.spotify.client_id,
-    //     "http://127.0.0.1:8080/spotify_callback",
-    //     vec!["streaming"],
-    // )
-    // .open_in_browser()
-    // .build()?;
-    // let access_token = client.get_access_token()?.access_token;
-    // dbg!(&access_token);
+    let mut secrets = load_secrets()?;
+    let oauth_token = if let Some(refresh_token) = secrets.spotify.token {
+        let client = OAuthClientBuilder::new(
+            &secrets.spotify.client_id,
+            "http://127.0.0.1:8080/spotify_callback",
+            vec!["streaming"],
+        )
+        .build()?;
+        let token = client.refresh_token_async(&refresh_token).await?;
+        secrets.spotify.token = Some(token.refresh_token.clone());
+        update_secrets(&secrets)?;
+        token
+    } else {
+        let client = OAuthClientBuilder::new(
+            &secrets.spotify.client_id,
+            "http://127.0.0.1:8080/spotify_callback",
+            vec!["streaming"],
+        )
+        .open_in_browser()
+        .build()?;
+        let token = client.get_access_token_async().await?;
+        secrets.spotify.token = Some(token.refresh_token.clone());
+        update_secrets(&secrets)?;
+        token
+    };
+
     let session_config = SessionConfig::default();
     let player_config = PlayerConfig::default();
     let audio_format = AudioFormat::default();
@@ -92,13 +288,9 @@ async fn main() -> anyhow::Result<()> {
         ..ConnectConfig::default()
     };
 
-    let context_uri = String::from("spotify:album:30Perjew8HyGkdSmqguYyg");
-
-    let credentials = Credentials::with_access_token(&access_token);
+    let credentials = Credentials::with_access_token(&oauth_token.access_token);
     let backend = audio_backend::find(None).unwrap();
-    dbg!(backend);
 
-    println!("Connecting...");
     let session = Session::new(session_config, None);
 
     let player = Player::new(
@@ -117,10 +309,27 @@ async fn main() -> anyhow::Result<()> {
     .await
     .unwrap();
 
-    join!(spirc_task, async {
-        let album = Album::get(&session, &SpotifyId::from_uri(&context_uri).unwrap())
-            .await
-            .unwrap();
+    let state = AppState {
+        room: Arc::new(Mutex::new(RoomState::default())),
+        clients: Arc::new(Mutex::new(Vec::default())),
+        spirc: Arc::new(spirc),
+    };
+    let app = Router::new()
+        .route("/ws", get(ws_handler))
+        .fallback_service(ServeDir::new("frontend/dist"))
+        .with_state(state.clone());
+
+    join!(spirc_task, async move {
+        // let album = Album::get(&session, &SpotifyId::from_uri(&context_uri).unwrap())
+        //     .await
+        //     .unwrap();
+        // let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox?si=8d04a5ca1990434e";
+        // let playlist_uri = "7dVO3ZZh1GhVSwNHmJi4ox";
+        // let playlist = Playlist::get(&session, &SpotifyId::from_base62(playlist_uri).unwrap())
+        //     .await
+        //     .unwrap();
+
+        // let playlist = Playlist::"7dVO3ZZh1GhVSwNHmJi4ox?si=8d04a5ca1990434e";
         // let tracks = album
         //     .tracks()
         //     .map(|track_id| {
@@ -130,39 +339,46 @@ async fn main() -> anyhow::Result<()> {
         //     })
         //     .collect();
 
-        println!(
-            "Playing album: {} by {}",
-            &album.name,
-            album
-                .artists
-                .first()
-                .map_or("unknown", |artist| &artist.name)
-        );
+        // println!(
+        //     "Playing album: {} by {}",
+        //     &album.name,
+        //     album
+        //         .artists
+        //         .first()
+        //         .map_or("unknown", |artist| &artist.name)
+        // );
 
-        spirc.activate().unwrap();
-
-        spirc
-            .load(LoadRequest::from_context_uri(
-                context_uri,
-                LoadRequestOptions {
-                    start_playing: true,
-                    seek_to: 0,
-                    context_options: None,
-                    playing_track: None,
-                },
-            ))
-            .unwrap();
-        // spirc
-        //     .load(rcLoadCommand {
-        //         context_uri,
-        //         start_playing: true,
-        //         shuffle: false,
-        //         repeat: false,
-        //         playing_track_index: 0, // the index specifies which track in the context starts playing, in this case the first in the album
-        //         tracks,
-        //     })
-        // .unwrap();
-        // spirc.set_volume(volume)
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     Ok(())
 }
+
+// #[tokio::main]
+// async fn main() {
+//     tracing_subscriber::fmt::init();
+//
+//     let state = AppState {
+//         room: Arc::new(Mutex::new(RoomState::default())),
+//         clients: Arc::new(Mutex::new(Vec::default())),
+//     };
+//
+//     let app = Router::new()
+//         .route("/", get(room_page))
+//         .route("/ws", get(ws_handler))
+//         .with_state(state);
+//
+//     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+//     axum::serve(
+//         listener,
+//         app.into_make_service_with_connect_info::<SocketAddr>(),
+//     )
+//     .await
+//     .unwrap();
+// }
+//
