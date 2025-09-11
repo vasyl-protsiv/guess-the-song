@@ -15,6 +15,13 @@ pub struct SubmitScore {
     pub score: f32,
 }
 
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct PlayerGuessed {
+    pub player: String,
+    pub round: i32,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct StartRound;
 
@@ -29,6 +36,7 @@ pub enum ServerBoundPacket {
     SubmitScore(SubmitScore),
     StartRound(StartRound),
     EndRound(EndRound),
+    PlayerGuessed(PlayerGuessed)
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -39,7 +47,19 @@ pub struct PlayerJoined {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PlayerBuzzed {
     pub username: String,
+
+    /// Server timestamp when player buzzed in ms
     pub timestamp: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct PlayerIsGuessing {
+    pub username: String,
+    /// Server timestamp when player started guessing in ms
+    pub timestamp: i64,
+    /// Total duration for player to guess in ms
+    /// Player turn ends at timestamp + guess_duration server time
+    pub guess_duration: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -65,6 +85,7 @@ pub struct RoundStart {
 pub enum ClientBoundPacket {
     PlayerJoined(PlayerJoined),
     PlayerBuzzed(PlayerBuzzed),
+    PlayerIsGuessing(PlayerIsGuessing),
     UpdateScore(UpdateScore),
     RoundStart(RoundStart),
     RoundEnd(RoundEnd),

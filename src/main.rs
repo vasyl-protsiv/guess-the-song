@@ -1,7 +1,8 @@
 use game::RoomState;
 use librespot::{
     connect::{ConnectConfig, LoadRequest, LoadRequestOptions, Spirc},
-    core::{authentication::Credentials, config::SessionConfig, session::Session},
+    core::{SpotifyId, authentication::Credentials, config::SessionConfig, session::Session},
+    metadata::{Metadata, Playlist, Track},
     oauth::OAuthClientBuilder,
     playback::{
         audio_backend,
@@ -9,6 +10,11 @@ use librespot::{
         mixer::{Mixer, MixerConfig, NoOpVolume, softmixer::SoftMixer},
         player::Player,
     },
+};
+use protocol::StartRound;
+use rand::{
+    rng,
+    seq::{IndexedRandom, SliceRandom},
 };
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -95,6 +101,9 @@ struct AppState {
     room: Arc<Mutex<RoomState>>,
     clients: Arc<Mutex<Vec<mpsc::UnboundedSender<protocol::ClientBoundPacket>>>>,
     spirc: Arc<Spirc>,
+    playlist: Arc<Playlist>,
+    // tracks: Arc<[Track]>,
+    session: Session,
 }
 
 #[derive(Debug, PartialEq)]
@@ -197,12 +206,30 @@ impl AppState {
                                 }
                             }
                             protocol::ServerBoundPacket::StartRound(start_round) => {
+                                info!(self.playlist.length, "playlist length");
+                                let mut tracks = self.playlist.tracks().collect::<Vec<_>>();
+                                let track = tracks.choose(&mut rng()).unwrap();
+                                // tracks.shuffle(&mut rng());
+                                // for id in self.playlist.tracks() {
+                                // let track = Track::get(&self.session, id).await.unwrap();
+                                // let artists = track
+                                //     .artists
+                                //     .iter()
+                                //     .map(|a| a.name.as_str())
+                                //     .collect::<Vec<_>>();
+                                // let artists = artists.join(",");
+                                // info!(name = track.name, artists);
+                                // }
+                                // let round = game.rounds.len();
+                                // let track = tracks[round];
                                 let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
                                 self.spirc.activate().unwrap();
                                 self.spirc
                                     .load(LoadRequest::from_context_uri(
                                         // context_uri,
-                                        playlist_uri.into(),
+                                        // playlist_uri.into(),
+                                        // playlist_uri.into(),
+                                        track.to_uri().unwrap(),
                                         LoadRequestOptions {
                                             start_playing: true,
                                             seek_to: 5000,
@@ -223,6 +250,7 @@ impl AppState {
                                         .unwrap();
                                 }
                             }
+                            protocol::ServerBoundPacket::PlayerGuessed(player_guessed) => {}
                             _ => {}
                         }
                     } else {
@@ -247,6 +275,87 @@ async fn ws_handler(
     info!(%remote, "ws handler");
     // ws.on_upgrade(|socket| handle_socket(socket, state))
     ws.on_upgrade(move |socket| state.handle_socket(socket, remote))
+}
+
+#[derive(Debug)]
+enum GameState {
+    WaitingOnRoundStart,
+    Listening,
+    Guessing { player: String },
+    WaitingOnCorrectAnswer,
+}
+
+#[derive(Debug)]
+enum GameStateUpdate {
+    StartRound,
+    Buzz,
+    Replay,
+    EndGuess,
+    ShowAnswer,
+}
+
+// WaitingOnRoundStart -> Listening (Click New round button)
+// Listening -> Guessing (Click Buzz)
+// Guessing -> WaitingOnCorrectAnswer (time ran out OR end turn)
+
+struct Game {
+    state: GameState,
+    receiver: tokio::sync::mpsc::Receiver<GameStateUpdate>,
+}
+
+#[derive(Clone)]
+struct GameHandle {
+    sender: tokio::sync::mpsc::Sender<GameStateUpdate>,
+}
+
+impl GameHandle {
+    pub fn new() -> Self {
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        let game = Game {
+            state: GameState::WaitingOnRoundStart,
+            receiver,
+        };
+        tokio::spawn(run_game_loop(game));
+
+        Self { sender }
+    }
+}
+
+async fn run_game_loop(mut game: Game) {
+    while let Some(event) = game.receiver.recv().await {
+        game.handle_event(event).await.unwrap();
+    }
+}
+
+impl Game {
+    async fn handle_event(&mut self, event: GameStateUpdate) -> anyhow::Result<()> {
+        // let mut state = GameState::WaitingOnRoundStart;
+        // let event = GameStateUpdate::StartRound;
+        match (&self.state, &event) {
+            (GameState::WaitingOnRoundStart, GameStateUpdate::StartRound) => {
+                self.state = GameState::Listening;
+            }
+            // (GameState::WaitingOnRoundStart, event) => {
+            //     tracing::warn!(?event, "Unexpected event while waiting on round to start")
+            // }
+            // (GameState::Listening, GameStateUpdate::StartRound) => todo!(),
+            (GameState::Listening, GameStateUpdate::Buzz) => todo!(),
+            (GameState::Guessing { player }, GameStateUpdate::EndGuess) => todo!(),
+            (GameState::Guessing { player }, GameStateUpdate::Buzz) => todo!(),
+            (GameState::WaitingOnCorrectAnswer, GameStateUpdate::Buzz) => todo!(),
+            (GameState::WaitingOnCorrectAnswer, GameStateUpdate::Replay) => todo!(),
+            (GameState::WaitingOnCorrectAnswer, GameStateUpdate::ShowAnswer) => todo!(),
+            _ => tracing::warn!(
+                ?self.state,
+                ?event,
+                "Unexpected event while waiting on round to start"
+            ),
+        }
+        // while Some(event) = events.next().await {
+        //     if event == StartRound {}
+        // }
+        Ok(())
+    }
 }
 
 #[tokio::main]
@@ -309,11 +418,21 @@ async fn main() -> anyhow::Result<()> {
     .await
     .unwrap();
 
+    let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
+    let id = SpotifyId::from_uri(playlist_uri)?;
+    let playlist = Playlist::get(&session, &id).await?;
+
+    let game = GameHandle::new();
+
     let state = AppState {
         room: Arc::new(Mutex::new(RoomState::default())),
         clients: Arc::new(Mutex::new(Vec::default())),
         spirc: Arc::new(spirc),
+        playlist: Arc::new(playlist),
+        // tracks: Arc::new(tracks),
+        session: session.clone(),
     };
+
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .fallback_service(ServeDir::new("frontend/dist"))
@@ -328,6 +447,7 @@ async fn main() -> anyhow::Result<()> {
         // let playlist = Playlist::get(&session, &SpotifyId::from_base62(playlist_uri).unwrap())
         //     .await
         //     .unwrap();
+        //
 
         // let playlist = Playlist::"7dVO3ZZh1GhVSwNHmJi4ox?si=8d04a5ca1990434e";
         // let tracks = album

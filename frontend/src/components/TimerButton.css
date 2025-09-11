@@ -1,0 +1,67 @@
+.timer-wrapper {
+    position: relative;
+    display: inline-block;
+}
+
+.progress-ring {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    /* clicks go to button */
+}
+
+.ring-track {
+    filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.03));
+}
+
+.ring-progress {
+    transition: stroke-dashoffset 0.2s linear;
+    filter: drop-shadow(0 2px 6px rgba(6, 182, 212, 0.12));
+}
+
+/* The circular button centered inside SVG ring */
+.round-button {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border: none;
+    border-radius: 50%;
+    /* background: #0ea5a4; */
+    /* solid fill color (teal) — change as desired */
+    color: white;
+    box-shadow: 0 6px 18px rgba(14, 165, 164, 0.18), 0 2px 6px rgba(2, 6, 23, 0.08);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    user-select: none;
+}
+
+.round-button:active {
+    transform: translate(-50%, -50%) scale(0.98);
+}
+
+.round-button:active {
+    transform: translate(-50%, -50%) scale(0.98);
+}
+
+.timer-label {
+    text-align: center;
+    line-height: 1;
+}
+
+.time {
+    font-size: 18px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.sub {
+    font-size: 11px;
+    color: #475569;
+    margin-top: 2px;
+}

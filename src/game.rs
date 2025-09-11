@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use anyhow::Context;
 use axum::extract::ws::WebSocket;
 
@@ -17,6 +19,7 @@ pub struct Player {
 pub struct RoomState {
     pub rounds: Vec<Round>,
     pub players: Vec<Player>,
+    buzz_queue: VecDeque<String>,
 }
 
 impl RoomState {
@@ -52,5 +55,11 @@ impl RoomState {
         self.players.push(Player { scores, username });
     }
 
-    pub async fn handle_socket(&mut self, socket: WebSocket) {}
+    pub fn handle_buzz(&mut self, player: &str) {
+        if !self.buzz_queue.iter().any(|p| player == p.as_str()) {
+            self.buzz_queue.push_back(player.into())
+        }
+    }
+
+    // pub async fn handle_socket(&mut self, socket: WebSocket) {}
 }
