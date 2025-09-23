@@ -15,7 +15,6 @@ pub struct SubmitScore {
     pub score: f32,
 }
 
-
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PlayerGuessed {
     pub player: String,
@@ -26,30 +25,27 @@ pub struct PlayerGuessed {
 pub struct StartRound;
 
 #[derive(Serialize, Deserialize, Debug)]
-pub struct EndRound;
+pub struct RequestReplay;
 
 #[derive(Serialize, Deserialize, Debug)]
-#[serde(tag = "type", rename_all = "snake_case")]
+pub struct ShowAnswer;
+
+#[derive(Serialize, Deserialize, Debug)]
+// #[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerBoundPacket {
     Join(Join),
     Buzz(Buzz),
     SubmitScore(SubmitScore),
     StartRound(StartRound),
-    EndRound(EndRound),
-    PlayerGuessed(PlayerGuessed)
+    PlayerGuessed(PlayerGuessed),
+    RequestReplay(RequestReplay),
+    ShowAnswer(ShowAnswer),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct PlayerJoined {
     pub username: String,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct PlayerBuzzed {
-    pub username: String,
-
-    /// Server timestamp when player buzzed in ms
-    pub timestamp: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -62,31 +58,48 @@ pub struct PlayerIsGuessing {
     pub guess_duration: i64,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct UpdateScore {
     pub score: Vec<f32>,
     pub player: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct RoundEnd {
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct CorrectAnswer {
     pub name: String,
     pub artist: String,
-    pub round: i32,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct RoundStart {
-    pub round: i32,
+#[derive(Clone, Serialize, Deserialize, Debug)]
+// #[serde(tag = "game_state", rename_all = "snake_case")]
+// #[serde(rename_all = "snake_case")]
+#[serde(tag = "state", content = "params", rename_all = "snake_case")]
+pub enum GameStateUpdate {
+    WaitingOnRoundStart {
+        last_round_answer: Option<CorrectAnswer>,
+    },
+    Listening {
+        time_remaining_ms: i64,
+        total_duration_ms: i64,
+    },
+    Guessing {
+        player: String,
+        time_remaining_ms: i64,
+        total_duration_ms: i64,
+    },
+    WaitingOnCorrectAnswer,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ClientBoundPacket {
     PlayerJoined(PlayerJoined),
-    PlayerBuzzed(PlayerBuzzed),
-    PlayerIsGuessing(PlayerIsGuessing),
     UpdateScore(UpdateScore),
-    RoundStart(RoundStart),
-    RoundEnd(RoundEnd),
+    UpdateGameState(GameStateUpdate),
+}
+
+impl ClientBoundPacket {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap()
+    }
 }
