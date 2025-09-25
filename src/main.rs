@@ -1,9 +1,22 @@
-// use game::RoomState;
+use axum::{
+    Router,
+    extract::{
+        ConnectInfo, Path, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    response::IntoResponse,
+    routing::get,
+};
+use futures::{sink::SinkExt, stream::StreamExt};
+use game::GameHandle;
 use librespot::oauth::OAuthClientBuilder;
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
-use serde::{Deserialize, Serialize};
+pub mod game;
+pub mod protocol;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct TokenResponse {
@@ -36,215 +49,7 @@ fn update_secrets(secrets: &Secrets) -> anyhow::Result<()> {
     Ok(())
 }
 
-// async fn get_access_token(secrets: &SpotifySecrets) -> anyhow::Result<String> {
-//     let url = "https://accounts.spotify.com/api/token";
-//
-//     let response = reqwest::Client::new()
-//         .post(url)
-//         // .headers(headers)
-//         .form(&[
-//             ("grant_type", "client_credentials"),
-//             ("client_id", &secrets.client_id),
-//             ("client_secret", &secrets.client_secret),
-//         ])
-//         .send()
-//         .await?;
-//
-//     let token_response = serde_json::from_str::<TokenResponse>(&response.text().await?)?;
-//     println!("{:?}", token_response);
-//     Ok(token_response.access_token)
-// }
-
-use axum::{
-    Router,
-    extract::{
-        ConnectInfo, State, WebSocketUpgrade,
-        ws::{Message, WebSocket},
-    },
-    response::IntoResponse,
-    routing::get,
-};
-use futures::{sink::SinkExt, stream::StreamExt};
-use std::net::SocketAddr;
-
-pub mod game;
-pub mod protocol;
-
-// #[derive(Clone)]
-// struct AppState {
-//     // room: Arc<Mutex<Room>>,
-//     // room: Arc<Mutex<RoomState>>,
-//     // room: Arc<Mutex<RoomState>>,
-//     clients: Arc<Mutex<Vec<mpsc::UnboundedSender<protocol::ClientBoundPacket>>>>,
-//     spirc: Arc<Spirc>,
-//     playlist: Arc<Playlist>,
-//     // tracks: Arc<[Track]>,
-//     session: Session,
-// }
-
-#[derive(Debug, PartialEq)]
-enum ClientState {
-    Connected,
-    Joined { username: String },
-}
-
-// impl AppState {
-// async fn handle_socket(self, stream: WebSocket, remote: SocketAddr) {
-//     tracing::info!(%remote, "ws client connected");
-//     let mut client_state = ClientState::Connected;
-//     let (mut sender_ws, mut receiver_ws) = stream.split();
-//     let (this_client_tx, mut this_client_rx) =
-//         mpsc::unbounded_channel::<protocol::ClientBoundPacket>();
-//
-//     tokio::spawn(async move {
-//         while let Some(msg) = this_client_rx.recv().await {
-//             let json = serde_json::to_string(&msg).unwrap();
-//             info!(?msg, "sending");
-//             if sender_ws.send(Message::Text(json.into())).await.is_err() {
-//                 break;
-//             }
-//         }
-//     });
-//
-//     while let Some(Ok(msg)) = receiver_ws.next().await {
-//         info!(?msg, "msg");
-//         match msg {
-//             Message::Text(json) => {
-//                 let Ok(packet) =
-//                     serde_json::from_str::<protocol::ServerBoundPacket>(json.as_str())
-//                 else {
-//                     tracing::warn!(?json, "failed to parse packet");
-//                     return;
-//                 };
-//                 info!(?packet, "packet received");
-//
-//                 let mut game = self.room.lock().unwrap();
-//                 let mut clients = self.clients.lock().unwrap();
-//
-//                 if let protocol::ServerBoundPacket::Join(ref join) = packet
-//                     && ClientState::Connected == client_state
-//                 {
-//                     clients.push(this_client_tx.clone());
-//                     game.add_player(join.username.clone());
-//                     for client in clients.iter_mut() {
-//                         let packet = protocol::PlayerJoined {
-//                             username: join.username.clone(),
-//                         };
-//                         client
-//                             .send(protocol::ClientBoundPacket::PlayerJoined(packet))
-//                             .unwrap();
-//                     }
-//                     client_state = ClientState::Joined {
-//                         username: join.username.clone(),
-//                     }
-//                 } else if let ClientState::Joined { username } = &client_state {
-//                     match packet {
-//                         protocol::ServerBoundPacket::Buzz(_) => {
-//                             self.spirc
-//                                 .pause()
-//                                 .inspect_err(|e| tracing::error!(?e, "failed to pause"))
-//                                 .ok();
-//                             for client in clients.iter_mut() {
-//                                 let ts = std::time::SystemTime::now()
-//                                     .duration_since(UNIX_EPOCH)
-//                                     .expect("system time before unix epoch")
-//                                     .as_millis()
-//                                     as i64;
-//                                 let packet = protocol::PlayerBuzzed {
-//                                     username: username.clone(),
-//                                     timestamp: ts,
-//                                 };
-//                                 // client
-//                                 //     .send(protocol::ClientBoundPacket::PlayerBuzzed(packet))
-//                                 //     .unwrap();
-//                             }
-//                         }
-//                         protocol::ServerBoundPacket::SubmitScore(submit_score) => {
-//                             match game.update_score(
-//                                 &submit_score.player,
-//                                 submit_score.round,
-//                                 submit_score.score,
-//                             ) {
-//                                 Ok(scores) => {
-//                                     for client in clients.iter_mut() {
-//                                         let packet = protocol::UpdateScore {
-//                                             score: scores.clone(),
-//                                             player: submit_score.player.clone(),
-//                                         };
-//                                         client
-//                                             .send(protocol::ClientBoundPacket::UpdateScore(
-//                                                 packet,
-//                                             ))
-//                                             .unwrap();
-//                                     }
-//                                 }
-//                                 Err(e) => tracing::error!(%e),
-//                             }
-//                         }
-//                         protocol::ServerBoundPacket::StartRound(start_round) => {
-//                             info!(self.playlist.length, "playlist length");
-//                             let mut tracks = self.playlist.tracks().collect::<Vec<_>>();
-//                             let track = tracks.choose(&mut rng()).unwrap();
-//                             // tracks.shuffle(&mut rng());
-//                             // for id in self.playlist.tracks() {
-//                             // let track = Track::get(&self.session, id).await.unwrap();
-//                             // let artists = track
-//                             //     .artists
-//                             //     .iter()
-//                             //     .map(|a| a.name.as_str())
-//                             //     .collect::<Vec<_>>();
-//                             // let artists = artists.join(",");
-//                             // info!(name = track.name, artists);
-//                             // }
-//                             // let round = game.rounds.len();
-//                             // let track = tracks[round];
-//                             let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
-//                             self.spirc.activate().unwrap();
-//                             self.spirc
-//                                 .load(LoadRequest::from_context_uri(
-//                                     // context_uri,
-//                                     // playlist_uri.into(),
-//                                     // playlist_uri.into(),
-//                                     track.to_uri().unwrap(),
-//                                     LoadRequestOptions {
-//                                         start_playing: true,
-//                                         seek_to: 5000,
-//                                         context_options: None,
-//                                         playing_track: None,
-//                                     },
-//                                 ))
-//                                 .unwrap();
-//
-//                             let round = game.rounds.len();
-//                             game.new_round();
-//                             for client in clients.iter_mut() {
-//                                 let packet = protocol::RoundStart {
-//                                     round: round as i32,
-//                                 };
-//                                 // client
-//                                 //     .send(protocol::ClientBoundPacket::RoundStart(packet))
-//                                 //     .unwrap();
-//                             }
-//                         }
-//                         protocol::ServerBoundPacket::PlayerGuessed(player_guessed) => {}
-//                         _ => {}
-//                     }
-//                 } else {
-//                     tracing::warn!(?packet, ?client_state, "unexpected packet in client state")
-//                 }
-//             }
-//             Message::Ping(bytes) => info!(?bytes, "got ping from client ws"),
-//             Message::Close(close_frame) => {
-//                 tracing::info!(%remote, ?close_frame, "connection closed")
-//             }
-//             packet => tracing::warn!(?packet, "unexpected packet"),
-//         }
-//     }
-// }
-// }
-
 async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyhow::Result<()> {
-    // let sender = tokio::sync::mpsc::Sender::<protocol::ClientBoundPacket>::channel(8);
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<protocol::ClientBoundPacket>(8);
     tokio::spawn(async move {
@@ -314,12 +119,32 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
-    State(game): State<game::GameHandle>,
+    State(state): State<AppState>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
 ) -> impl IntoResponse {
-    info!(%remote, "ws handler");
+    ws.on_upgrade(async move |socket| handle_ws_connection(socket, state.game).await.unwrap())
+}
 
-    ws.on_upgrade(async move |socket| handle_ws_connection(socket, game).await.unwrap())
+async fn album_cover_handler(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> impl IntoResponse {
+    tracing::info!(key, "Album cover requested");
+    if let Some(bytes) = state.cover_cache.get(key).await {
+            // Response::builder()
+            //     .status(StatusCode::OK)
+            //     .header(header::CONTENT_TYPE, "image/jpeg")
+            //     .body(Bytes::from(bytes))
+
+        return bytes.into_response();
+    }
+    axum::http::StatusCode::NOT_FOUND.into_response()
+}
+
+#[derive(Clone)]
+struct AppState {
+    game: GameHandle,
+    cover_cache: cover_cache::CoverCacheHandle,
 }
 
 #[tokio::main]
@@ -352,96 +177,25 @@ async fn main() -> anyhow::Result<()> {
         token
     };
 
-    let spotify_provider = game::spotify::SpotifyProvider::new(oauth_token).await?;
-    // spotify_provider.new_round(10000).await?;
-    // let session_config = SessionConfig::default();
-    // let player_config = PlayerConfig::default();
-    // let audio_format = AudioFormat::default();
-    // let connect_config = ConnectConfig {
-    //     name: "Guess the Song".to_string(),
-    //     initial_volume: u16::MAX,
-    //     ..ConnectConfig::default()
-    // };
-    //
-    // let credentials = Credentials::with_access_token(&oauth_token.access_token);
-    // let backend = audio_backend::find(None).unwrap();
-    //
-    // let session = Session::new(session_config, None);
-    //
-    // let player = Player::new(
-    //     player_config,
-    //     session.clone(),
-    //     Box::new(NoOpVolume),
-    //     move || backend(None, audio_format),
-    // );
-    // let (spirc, spirc_task) = Spirc::new(
-    //     connect_config,
-    //     session.clone(),
-    //     credentials,
-    //     player,
-    //     Arc::new(SoftMixer::open(MixerConfig::default())?),
-    // )
-    // .await
-    // .unwrap();
-    //
-    // let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
-    // let id = SpotifyId::from_uri(playlist_uri)?;
-    // let playlist = Playlist::get(&session, &id).await?;
-
+    let cover_cache = cover_cache::CoverCacheHandle::new();
+    let spotify_provider =
+        game::spotify::SpotifyProvider::new(oauth_token, cover_cache.clone()).await?;
     let game = game::GameHandle::new(spotify_provider);
 
-    // let state = AppState {
-    //     room: Arc::new(Mutex::new(RoomState::default())),
-    //     clients: Arc::new(Mutex::new(Vec::default())),
-    //     spirc: Arc::new(spirc),
-    //     playlist: Arc::new(playlist),
-    //     // tracks: Arc::new(tracks),
-    //     session: session.clone(),
-    // };
+    let state = AppState { game, cover_cache };
+
+    // let spotify_api = Router::new()
+    //     .route("album_cover/{file_id}", get(album_cover_handler))
+    //     .with_state(spotify_provider.session());
 
     let app = Router::new()
         .route("/ws", get(ws_handler))
+        .route("/album_cover/{key}", get(album_cover_handler))
+        // .nest("/spotify", spotify_api);
+        // .route("/spotify/album_cover/{file_id}", get(
         .fallback_service(ServeDir::new("frontend/dist"))
-        .with_state(game.clone());
-
-    // join!(spirc_task, async move {
-    //     // let album = Album::get(&session, &SpotifyId::from_uri(&context_uri).unwrap())
-    //     //     .await
-    //     //     .unwrap();
-    //     // let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox?si=8d04a5ca1990434e";
-    //     // let playlist_uri = "7dVO3ZZh1GhVSwNHmJi4ox";
-    //     // let playlist = Playlist::get(&session, &SpotifyId::from_base62(playlist_uri).unwrap())
-    //     //     .await
-    //     //     .unwrap();
-    //     //
-    //
-    //     // let playlist = Playlist::"7dVO3ZZh1GhVSwNHmJi4ox?si=8d04a5ca1990434e";
-    //     // let tracks = album
-    //     //     .tracks()
-    //     //     .map(|track_id| {
-    //     //         let mut track = TrackRef::new();
-    //     //         track.set_gid(Vec::from(track_id.to_raw()));
-    //     //         track
-    //     //     })
-    //     //     .collect();
-    //
-    //     // println!(
-    //     //     "Playing album: {} by {}",
-    //     //     &album.name,
-    //     //     album
-    //     //         .artists
-    //     //         .first()
-    //     //         .map_or("unknown", |artist| &artist.name)
-    //     // );
-    //
-    //     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    //     axum::serve(
-    //         listener,
-    //         app.into_make_service_with_connect_info::<SocketAddr>(),
-    //     )
-    //     .await
-    //     .unwrap();
-    // });
+        // .with_state(game.clone());
+        .with_state(state.clone());
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
     axum::serve(
@@ -454,26 +208,134 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-// #[tokio::main]
-// async fn main() {
-//     tracing_subscriber::fmt::init();
-//
-//     let state = AppState {
-//         room: Arc::new(Mutex::new(RoomState::default())),
-//         clients: Arc::new(Mutex::new(Vec::default())),
-//     };
-//
-//     let app = Router::new()
-//         .route("/", get(room_page))
-//         .route("/ws", get(ws_handler))
-//         .with_state(state);
-//
-//     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-//     axum::serve(
-//         listener,
-//         app.into_make_service_with_connect_info::<SocketAddr>(),
-//     )
-//     .await
-//     .unwrap();
-// }
-//
+pub mod cover_cache {
+    use std::collections::{HashMap, hash_map::Entry};
+
+    use axum::body::Bytes;
+    use librespot::core::{FileId, Session};
+    use tokio::sync::{mpsc, oneshot};
+
+    #[derive(Clone)]
+    pub struct CoverCacheHandle {
+        sender: mpsc::Sender<CoverCacheMessage>,
+    }
+
+    impl CoverCacheHandle {
+        pub fn new() -> Self {
+            let (sender, receiver) = tokio::sync::mpsc::channel(8);
+            let cache = CoverCache {
+                album_cover_cache: HashMap::new(),
+                receiver,
+            };
+            tokio::spawn(start_cache(cache));
+
+            Self { sender }
+        }
+
+        pub async fn store_spotify(
+            &self,
+            key: String,
+            file_id: FileId,
+            session: Session,
+        ) -> anyhow::Result<()> {
+            self.sender
+                .send(CoverCacheMessage::StoreSpotify {
+                    key,
+                    session,
+                    file_id,
+                })
+                .await?;
+            Ok(())
+        }
+
+        pub async fn get(&self, key: String) -> Option<Bytes> {
+            let (tx, rx) = oneshot::channel();
+            self.sender
+                .send(CoverCacheMessage::Get {
+                    key,
+                    respond_to: tx,
+                })
+                .await
+                .ok()?;
+            rx.await.ok()?
+        }
+    }
+
+    enum CoverCacheMessage {
+        StoreSpotify {
+            key: String,
+            session: Session,
+            file_id: FileId,
+        },
+        Get {
+            key: String,
+            respond_to: oneshot::Sender<Option<Bytes>>,
+        },
+    }
+
+    struct CoverCache {
+        album_cover_cache: HashMap<String, Bytes>,
+        receiver: mpsc::Receiver<CoverCacheMessage>,
+    }
+
+    async fn start_cache(mut cache: CoverCache) {
+        while let Some(message) = cache.receiver.recv().await {
+            match message {
+                CoverCacheMessage::StoreSpotify {
+                    key,
+                    session,
+                    file_id,
+                } => {
+                    cache
+                        .download_spotify_album_cover(key, file_id, session)
+                        .await
+                }
+                CoverCacheMessage::Get { key, respond_to } => {
+                    respond_to.send(cache.get(&key));
+                }
+            }
+        }
+    }
+
+    impl CoverCache {
+        fn store(&mut self, key: String, bytes: Bytes) {
+            self.album_cover_cache.insert(key, bytes);
+        }
+
+        async fn download_spotify_album_cover(
+            &mut self,
+            key: String,
+            image_id: FileId,
+            session: Session,
+        ) {
+            tracing::info!(key, ?image_id, "Downloading album cover from spotify");
+            if !self.album_cover_cache.contains_key(&key) {
+                match session.spclient().get_image(&image_id).await {
+                    Ok(image) => {
+                        self.album_cover_cache.insert(key, image);
+                    }
+                    Err(e) => tracing::error!(?e, "Failed to download spotify album cover"),
+                }
+            }
+        }
+
+        fn get(&self, key: &str) -> Option<Bytes> {
+            self.album_cover_cache.get(key).map(|b| b.clone())
+        }
+
+        // async fn download_album_cover(
+        //     &mut self,
+        //     key: String,
+        //     func: impl AsyncFnOnce() -> anyhow::Result<Bytes>,
+        // ) -> anyhow::Result<Bytes> {
+        //     let file = match self.album_cover_cache.entry(key) {
+        //         Entry::Occupied(o) => o.into_mut(),
+        //         Entry::Vacant(v) => {
+        //             let file_value = func().await?;
+        //             v.insert(file_value)
+        //         }
+        //     };
+        //     Ok(file.clone())
+        // }
+    }
+}

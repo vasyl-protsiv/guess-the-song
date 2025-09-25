@@ -188,8 +188,7 @@ function App() {
   useEffect(() => {
     console.log("doing effect");
     function step(timestamp) {
-      if (startTime === null)
-      {
+      if (startTime === null) {
         cancelAnimationFrame(requestRef.current);
         return;
       }
@@ -320,8 +319,8 @@ function App() {
               maxLength={20}
             />
             <button type="submit" className="join-button">
-              Join Game 
-              
+              Join Game
+
               {/* {window.innerWidth + ' × ' + window.innerHeight + ' DPR:' + window.devicePixelRatio}
               Join Game {screen.width + ' × ' + screen.height + ' DPR:' + window.devicePixelRatio} */}
             </button>
@@ -377,8 +376,16 @@ function App() {
           <div className="game-state waiting-start">
             {
               gameState.params.last_round_answer && (
-                <h2>This was {gameState.params.last_round_answer.name} by {gameState.params.last_round_answer.artist}</h2>
-              )
+                <>
+                  <h2>This was</h2>
+                  <img
+                    src={gameState.params.last_round_answer.album_cover_url}
+                    alt="Album cover"
+                    style={{ maxWidth: 'calc(100% - 10px)' }}
+                  />
+                  <h1>{gameState.params.last_round_answer.name}</h1>
+                  <h2>{gameState.params.last_round_answer.artist}</h2>
+                </>)
             }
             <h2>Ready to start a new round?</h2>
             <button onClick={handleStartRound} className="primary-button">
@@ -394,6 +401,7 @@ function App() {
             <RadialProgressBar progress={progress}>
               <button className="inside-radial-progress-bar" onClick={handleBuzz}>Buzz</button>
             </RadialProgressBar>
+            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to listen</span>
             {/* <ProgressBar
               duration={gameState.params.total_duration_ms}
               isRunning={true}

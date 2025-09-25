@@ -2,13 +2,7 @@ use std::collections::{HashSet, VecDeque};
 
 use spotify::SpotifyProvider;
 
-use crate::protocol;
-
-// #[derive(Default)]
-// pub struct Round {
-//     pub name: String,
-//     pub artist: String,
-// }
+use crate::{cover_cache, protocol};
 
 #[derive(Default)]
 pub struct Player {
@@ -16,59 +10,6 @@ pub struct Player {
     pub username: String,
     sender: Option<tokio::sync::mpsc::Sender<protocol::ClientBoundPacket>>,
 }
-
-// #[derive(Default)]
-// pub struct RoomState {
-//     // pub rounds: Vec<Round>,
-//     pub players: Vec<Player>,
-//     buzz_queue: VecDeque<String>,
-// }
-
-// impl RoomState {
-//     // pub fn new_round(&mut self) {
-//     //     let round = Round {
-//     //         name: "a".to_owned(),
-//     //         artist: "b".to_owned(),
-//     //     };
-//     //     self.rounds.push(round);
-//     //     for player in self.players.iter_mut() {
-//     //         player.scores.push(0.0);
-//     //     }
-//     // }
-//
-//     pub fn update_score(
-//         &mut self,
-//         username: &str,
-//         round: i32,
-//         score: f32,
-//     ) -> anyhow::Result<Vec<f32>> {
-//         let Some(player) = self.players.iter_mut().find(|p| p.username == username) else {
-//             anyhow::bail!("player {} is not found", username);
-//         };
-//         let Some(val) = player.scores.get_mut(round as usize) else {
-//             anyhow::bail!("round {} is invalid", round);
-//         };
-//         *val = score;
-//         Ok(player.scores.clone())
-//     }
-//
-//     pub fn add_player(&mut self, username: String) {
-//         // let scores = vec![0.0; self.rounds.len()];
-//         self.players.push(Player {
-//             scores,
-//             username,
-//             sender: None,
-//         });
-//     }
-//
-//     pub fn handle_buzz(&mut self, player: &str) {
-//         if !self.buzz_queue.iter().any(|p| player == p.as_str()) {
-//             self.buzz_queue.push_back(player.into())
-//         }
-//     }
-//
-//     // pub async fn handle_socket(&mut self, socket: WebSocket) {}
-// }
 
 #[derive(Debug, Clone)]
 pub enum GameState {
@@ -85,32 +26,6 @@ pub enum GameState {
     WaitingOnCorrectAnswer,
 }
 
-// impl From<GameState> for protocol::GameStateUpdate {
-//     fn from(value: GameState) -> Self {
-//         match value {
-//             GameState::WaitingOnRoundStart => Self::WaitingOnRoundStart,
-//             GameState::Listening { deadline, started } => Self::Listening {
-//                 time_remaining_ms: deadline
-//                     .duration_since(tokio::time::Instant::now())
-//                     .as_millis() as i64,
-//                 total_duration_ms: deadline.duration_since(started).as_millis() as i64,
-//             },
-//             GameState::Guessing {
-//                 player,
-//                 deadline,
-//                 started,
-//             } => Self::Guessing {
-//                 player,
-//                 time_remaining_ms: deadline
-//                     .duration_since(tokio::time::Instant::now())
-//                     .as_millis() as i64,
-//                 total_duration_ms: deadline.duration_since(started).as_millis() as i64,
-//             },
-//             GameState::WaitingOnCorrectAnswer => Self::WaitingOnCorrectAnswer,
-//         }
-//     }
-// }
-
 #[derive(Debug)]
 enum GameEvent {
     StartRound,
@@ -122,10 +37,6 @@ enum GameEvent {
         sender: tokio::sync::mpsc::Sender<protocol::ClientBoundPacket>,
     },
 }
-
-// WaitingOnRoundStart -> Listening (Click New round button)
-// Listening -> Guessing (Click Buzz)
-// Guessing -> WaitingOnCorrectAnswer (time ran out OR end turn)
 
 struct Game {
     receiver: tokio::sync::mpsc::Receiver<(GameEvent, String)>,
@@ -219,39 +130,6 @@ async fn run_game_loop(mut game: Game) {
             }
         };
     }
-    //     game.handle_event(event, player).await.unwrap();
-    // }
-    //     tokio::select! {
-    //         () = tokio::time::sleep_until(deadline.unwrap()), if deadline.is_some() => {
-    //             match game.state {
-    //                 GameState::Listening { .. } =>
-    //                     game.on_listening_finished().await,
-    //                 GameState::Guessing { .. } => game.on_guessing_finished().await,
-    //                 _ => unreachable!(),
-    //             }
-    //             // game.handle_deadline();
-    //         },
-    //         Some((event, player)) = game.receiver.recv() => {
-    //             game.handle_event(event, player).await.unwrap();
-    //         }
-    //     }
-    // }
-    // tokio::time
-    // tokio::select! {
-    //     () = tokio::time::sleep_until(deadline.unwrap()), if deadline.is_some() => {
-    //         match game.state {
-    //             GameState::Listening { .. } =>
-    //                 game.on_listening_finished().await,
-    //             GameState::Guessing { .. } => game.on_guessing_finished().await,
-    //             _ => unreachable!(),
-    //         }
-    //         // game.handle_deadline();
-    //     },
-    //     Some((event, player)) = game.receiver.recv() => {
-    //         game.handle_event(event, player).await.unwrap();
-    //     }
-    // }
-    // }
 }
 
 impl Game {
@@ -299,6 +177,7 @@ impl Game {
                         protocol::CorrectAnswer {
                             name: round.name(),
                             artist: round.artist(),
+                            album_cover_url: round.album_cover_url(),
                         }
                     }),
                 }
@@ -338,31 +217,6 @@ impl Game {
                         sender: Some(sender),
                     });
                 }
-                // let state_update = match self.state {
-                //     GameState::WaitingOnRoundStart => {
-                //         protocol::GameStateUpdate::WaitingOnRoundStart
-                //     }
-                //     GameState::Listening { deadline, started } => {
-                //         protocol::GameStateUpdate::Listening {
-                //             time_remainig_ms: deadline
-                //                 .duration_since(tokio::time::Instant::now())
-                //                 .as_millis() as i64,
-                //             total_duration_ms: deadline.duration_since(started).as_millis() as i64,
-                //         }
-                //     }
-                //     GameState::Guessing {
-                //         ref player,
-                //         deadline,
-                //         started,
-                //     } => protocol::GameStateUpdate::Guessing {
-                //         player: player.clone(),
-                //         time_remainig_ms: deadline
-                //             .duration_since(tokio::time::Instant::now())
-                //             .as_millis() as i64,
-                //         total_duration_ms: deadline.duration_since(started).as_millis() as i64,
-                //     },
-                //     GameState::WaitingOnCorrectAnswer => todo!(),
-                // };
                 let client_game_state = self.client_game_state();
                 self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
                     client_game_state,
@@ -378,8 +232,6 @@ impl Game {
 
                 let started = tokio::time::Instant::now();
                 let deadline = started + duration;
-
-                // let round = self.rounds.len() as i32;
 
                 self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
                     protocol::GameStateUpdate::Listening {
@@ -397,9 +249,6 @@ impl Game {
                 }
                 self.provider.pause().await?;
                 self.on_guessing_finished().await;
-                // .pause()
-                // .inspect_err(|e| tracing::error!(?e, "failed to pause"))
-                // .ok();
             }
             (
                 GameState::Guessing {
@@ -443,12 +292,12 @@ impl Game {
             }
             (GameState::WaitingOnCorrectAnswer, GameEvent::ShowAnswer) => {
                 let round = self.rounds.last().unwrap();
-                // let round.name()
                 self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
                     protocol::GameStateUpdate::WaitingOnRoundStart {
                         last_round_answer: Some(protocol::CorrectAnswer {
                             name: round.name(),
                             artist: round.artist(),
+                            album_cover_url: round.album_cover_url(),
                         }),
                     },
                 ))
@@ -457,14 +306,10 @@ impl Game {
             }
             (state, event) => tracing::warn!(?state, ?event, "Unexpected event for this state"),
         }
-        // while Some(event) = events.next().await {
-        //     if event == StartRound {}
-        // }
         Ok(())
     }
 
     async fn broadcast_packet(&mut self, packet: protocol::ClientBoundPacket) {
-        // let message = axum::extract::ws::Message::Text(packet.to_json().into());
         let futures = self.players.iter_mut().map(|player| async {
             if let Some(sender) = player.sender.as_mut() {
                 if let Err(e) = sender.send(packet.clone()).await {
@@ -482,11 +327,16 @@ impl Game {
 }
 
 pub mod spotify {
-    use std::sync::Arc;
+    use std::{
+        collections::{HashMap, hash_map::Entry},
+        io::Write,
+        sync::Arc,
+    };
 
+    use axum::body::Bytes;
     use librespot::{
         connect::{ConnectConfig, LoadRequest, LoadRequestOptions, Spirc},
-        core::{Session, SessionConfig, SpotifyId},
+        core::{FileId, Session, SessionConfig, SpotifyId},
         discovery::Credentials,
         metadata::{Metadata, Playlist, Track},
         oauth::OAuthToken,
@@ -501,6 +351,8 @@ pub mod spotify {
     use serde::{Deserialize, Serialize};
     use tracing::info;
 
+    use crate::cover_cache;
+
     #[derive(Debug, Deserialize, Serialize)]
     pub struct SpotifySecrets {
         client_id: String,
@@ -509,12 +361,10 @@ pub mod spotify {
     }
 
     pub struct SpotifyProvider {
-        // spirc: Arc<Spirc>,
-        // playlist: Arc<Playlist>,
         spirc: Spirc,
         playlist: Playlist,
-        // tracks: Arc<[Track]>,
         session: Session,
+        cover_cache: cover_cache::CoverCacheHandle,
     }
 
     pub struct Round {
@@ -523,6 +373,7 @@ pub mod spotify {
         start_ts: i64,
         /// Segment duration in milliseconds
         duration: i64,
+        album_cover: String,
     }
 
     impl Round {
@@ -541,13 +392,20 @@ pub mod spotify {
             artists.join(", ")
         }
 
+        pub fn album_cover_url(&self) -> Option<String> {
+            Some(self.album_cover.clone())
+        }
+
         pub fn duration(&self) -> i64 {
             self.duration
         }
     }
 
     impl SpotifyProvider {
-        pub async fn new(oauth_token: OAuthToken) -> anyhow::Result<Self> {
+        pub async fn new(
+            oauth_token: OAuthToken,
+            cover_cache: cover_cache::CoverCacheHandle,
+        ) -> anyhow::Result<Self> {
             let session_config = SessionConfig::default();
             let player_config = PlayerConfig::default();
             let audio_format = AudioFormat::default();
@@ -569,7 +427,6 @@ pub mod spotify {
                 move || backend(None, audio_format),
             );
 
-            // TODO: when does the spirc_task complete?
             let (spirc, spirc_task) = Spirc::new(
                 connect_config,
                 session.clone(),
@@ -578,7 +435,7 @@ pub mod spotify {
                 Arc::new(SoftMixer::open(MixerConfig::default())?),
             )
             .await?;
-            // tokio::spawn(spirc_task);
+
             tokio::spawn(async {
                 spirc_task.await;
                 tracing::error!("spirc task finished")
@@ -592,6 +449,7 @@ pub mod spotify {
                 spirc,
                 playlist,
                 session,
+                cover_cache,
             })
         }
 
@@ -602,27 +460,38 @@ pub mod spotify {
             Ok(())
         }
 
+        pub fn session(&self) -> Session {
+            self.session.clone()
+        }
+
+        // pub async fn download_album_cover(&mut self, image_id: FileId) -> anyhow::Result<Bytes> {
+        //     let file = match self.album_cover_cache.entry(image_id) {
+        //         Entry::Occupied(o) => o.into_mut(),
+        //         Entry::Vacant(v) => {
+        //             let file_value = self.session.spclient().get_image(&image_id).await?;
+        //             v.insert(file_value)
+        //         }
+        //     };
+        //     Ok(file.clone())
+        // }
+
         pub async fn new_round(&self, duration: i64) -> anyhow::Result<Round> {
             info!(self.playlist.length, "playlist length");
             let tracks = self.playlist.tracks().collect::<Vec<_>>();
             let track_id = tracks.choose(&mut rng()).unwrap();
-            // tracks.shuffle(&mut rng());
-            // for id in self.playlist.tracks() {
-            // info!(name = track.name, artists);
-            // }
-            // let round = game.rounds.len();
-            // let track = tracks[round];
-            // let playlist_uri = "spotify:playlist:7dVO3ZZh1GhVSwNHmJi4ox";
-            let start_ts = 5000;
-
             let track = Track::get(&self.session, track_id).await.unwrap();
+            let album_cover_id = track.album.covers.0[0].id;
+            let key = format!("{}.png", album_cover_id);
+            self.cover_cache
+                .store_spotify(key.clone(), album_cover_id, self.session.clone())
+                .await?;
+            // let album_cover = self.session.spclient().get_image(&album_cover_id).await?;
+            // let mut file = std::fs::File::create(album_cover_id.to_base16()?)?;
+            // file.write_all(album_cover.as_ref())?;
             let start_ts = rng().random_range(0..track.duration - 10000) as i64;
             self.spirc.activate()?;
             self.spirc
                 .load(LoadRequest::from_context_uri(
-                    // context_uri,
-                    // playlist_uri.into(),
-                    // playlist_uri.into(),
                     track_id.to_uri().unwrap(),
                     LoadRequestOptions {
                         start_playing: true,
@@ -637,6 +506,7 @@ pub mod spotify {
                 track,
                 start_ts,
                 duration,
+                album_cover: format!("/album_cover/{}", key),
             })
         }
 
@@ -658,11 +528,6 @@ pub mod spotify {
             self.spirc
                 .pause()
                 .inspect_err(|e| tracing::error!(?e, "failed to pause"))?;
-
-            // self.spirc.disconnect(true)?;
-            // self.spirc.shutdown()?;
-            // self.session.connect()
-            // self.spirc.activate
             Ok(())
         }
     }

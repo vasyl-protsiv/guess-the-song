@@ -31,7 +31,6 @@ pub struct RequestReplay;
 pub struct ShowAnswer;
 
 #[derive(Serialize, Deserialize, Debug)]
-// #[serde(tag = "type", rename_all = "snake_case")]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerBoundPacket {
     Join(Join),
@@ -68,11 +67,10 @@ pub struct UpdateScore {
 pub struct CorrectAnswer {
     pub name: String,
     pub artist: String,
+    pub album_cover_url: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
-// #[serde(tag = "game_state", rename_all = "snake_case")]
-// #[serde(rename_all = "snake_case")]
 #[serde(tag = "state", content = "params", rename_all = "snake_case")]
 pub enum GameStateUpdate {
     WaitingOnRoundStart {
