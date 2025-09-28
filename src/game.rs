@@ -1,8 +1,8 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use spotify::SpotifyProvider;
 
-use crate::{cover_cache, protocol};
+use crate::protocol;
 
 #[derive(Default)]
 pub struct Player {
@@ -13,7 +13,9 @@ pub struct Player {
 
 #[derive(Debug, Clone)]
 pub enum GameState {
-    WaitingOnRoundStart,
+    WaitingOnRoundStart {
+        round: usize,
+    },
     Listening {
         started: tokio::time::Instant,
         deadline: tokio::time::Instant,
@@ -36,6 +38,9 @@ enum GameEvent {
     PlayerJoined {
         sender: tokio::sync::mpsc::Sender<protocol::ClientBoundPacket>,
     },
+    SubmitScore {
+        score: f32,
+    },
 }
 
 struct Game {
@@ -57,7 +62,7 @@ impl GameHandle {
     pub fn new(provider: SpotifyProvider) -> Self {
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
         let game = Game {
-            state: GameState::WaitingOnRoundStart,
+            state: GameState::WaitingOnRoundStart { round: 0 },
             receiver,
             players: Vec::new(),
             rounds: Vec::new(),
@@ -103,6 +108,13 @@ impl GameHandle {
 
     pub async fn show_answer(&self, player: String) -> anyhow::Result<()> {
         self.sender.send((GameEvent::ShowAnswer, player)).await?;
+        Ok(())
+    }
+
+    pub async fn submit_score(&self, player: String, score: f32) -> anyhow::Result<()> {
+        self.sender
+            .send((GameEvent::SubmitScore { score }, player))
+            .await?;
         Ok(())
     }
 }
@@ -171,7 +183,7 @@ impl Game {
 
     fn client_game_state(&self) -> protocol::GameStateUpdate {
         match &self.state {
-            GameState::WaitingOnRoundStart => {
+            GameState::WaitingOnRoundStart { round } => {
                 protocol::GameStateUpdate::WaitingOnRoundStart {
                     last_round_answer: self.rounds.iter().last().map(|round| {
                         protocol::CorrectAnswer {
@@ -180,6 +192,7 @@ impl Game {
                             album_cover_url: round.album_cover_url(),
                         }
                     }),
+                    round: *round,
                 }
             }
             GameState::Listening { deadline, started } => protocol::GameStateUpdate::Listening {
@@ -203,31 +216,90 @@ impl Game {
         }
     }
 
-    async fn handle_event(&mut self, event: GameEvent, player: String) -> anyhow::Result<()> {
-        tracing::debug!(?event, ?player, "Precessing game event");
+    async fn handle_event(&mut self, event: GameEvent, username: String) -> anyhow::Result<()> {
+        tracing::debug!(?event, ?username, "Precessing game event");
         match (&self.state, event) {
             (_, GameEvent::PlayerJoined { sender }) => {
-                if let Some(player) = self.players.iter_mut().find(|p| p.username == player) {
-                    player.sender = Some(sender);
+                if let Some(player) = self.players.iter_mut().find(|p| p.username == username) {
+                    player.sender = Some(sender.clone());
                 } else {
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateScoreBoard(
+                        protocol::UpdateScoreBoard([(username.clone(), Vec::new())].into()),
+                    ))
+                    .await;
+
                     let scores = vec![0.0; self.rounds.len()];
                     self.players.push(Player {
                         scores,
-                        username: player,
-                        sender: Some(sender),
+                        username,
+                        sender: Some(sender.clone()),
                     });
                 }
-                let client_game_state = self.client_game_state();
-                self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                    client_game_state,
-                ))
-                .await;
-            }
 
-            (GameState::WaitingOnRoundStart, GameEvent::StartRound) => {
+                let client_game_state = self.client_game_state();
+                sender
+                    .send(protocol::ClientBoundPacket::UpdateGameState(
+                        client_game_state,
+                    ))
+                    .await
+                    .ok();
+
+                let scoreboard = self
+                    .players
+                    .iter()
+                    .map(|p| {
+                        let scores = p
+                            .scores
+                            .iter()
+                            .copied()
+                            .enumerate()
+                            .filter(|(_, s)| *s != 0.0)
+                            .collect::<Vec<_>>();
+                        (p.username.clone(), scores)
+                    })
+                    .collect::<HashMap<_, _>>();
+                sender
+                    .send(protocol::ClientBoundPacket::UpdateScoreBoard(
+                        protocol::UpdateScoreBoard(scoreboard),
+                    ))
+                    .await
+                    .ok();
+                // for player in &self.players {
+                //     sender
+                //         .send(protocol::ClientBoundPacket::UpdateScore(
+                //             protocol::UpdateScore {
+                //                 score: player.scores.clone(),
+                //                 player: player.username.clone(),
+                //             },
+                //         ))
+                //         .await
+                //         .ok();
+                // }
+            }
+            (GameState::WaitingOnRoundStart { round }, GameEvent::SubmitScore { score }) => {
+                let player = self
+                    .players
+                    .iter_mut()
+                    .find(|p| p.username == username)
+                    .unwrap();
+                if let Some(current_score) = player.scores.last_mut() {
+                    *current_score = score;
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateScoreBoard(
+                        protocol::UpdateScoreBoard(
+                            [(username, [(round - 1, score)].into())].into(),
+                        ),
+                    ))
+                    .await;
+                }
+            }
+            (GameState::WaitingOnRoundStart { round }, GameEvent::StartRound) => {
                 let duration = tokio::time::Duration::from_secs(10);
                 let round = self.provider.new_round(duration.as_millis() as i64).await?;
                 self.rounds.push(round);
+                for player in &mut self.players {
+                    player.scores.push(0.0);
+                    assert_eq!(player.scores.len(), self.rounds.len());
+                }
                 self.buzzed_players.clear();
 
                 let started = tokio::time::Instant::now();
@@ -241,11 +313,14 @@ impl Game {
                 ))
                 .await;
 
-                self.state = GameState::Listening { deadline, started };
+                self.state = GameState::Listening {
+                    deadline,
+                    started,
+                };
             }
             (GameState::Listening { .. }, GameEvent::Buzz) => {
-                if self.buzzed_players.insert(player.clone()) {
-                    self.buzz_queue.push_back(player);
+                if self.buzzed_players.insert(username.clone()) {
+                    self.buzz_queue.push_back(username);
                 }
                 self.provider.pause().await?;
                 self.on_guessing_finished().await;
@@ -257,18 +332,18 @@ impl Game {
                 },
                 GameEvent::EndGuess,
             ) => {
-                if guessing_player == &player {
+                if guessing_player == &username {
                     self.on_guessing_finished().await;
                 }
             }
             (GameState::Guessing { .. }, GameEvent::Buzz) => {
-                if self.buzzed_players.insert(player.clone()) {
-                    self.buzz_queue.push_back(player);
+                if self.buzzed_players.insert(username.clone()) {
+                    self.buzz_queue.push_back(username);
                 }
             }
             (GameState::WaitingOnCorrectAnswer, GameEvent::Buzz) => {
-                if self.buzzed_players.insert(player.clone()) {
-                    self.buzz_queue.push_back(player);
+                if self.buzzed_players.insert(username.clone()) {
+                    self.buzz_queue.push_back(username);
                 }
                 self.on_guessing_finished().await;
             }
@@ -288,7 +363,10 @@ impl Game {
                 ))
                 .await;
 
-                self.state = GameState::Listening { deadline, started };
+                self.state = GameState::Listening {
+                    deadline,
+                    started,
+                };
             }
             (GameState::WaitingOnCorrectAnswer, GameEvent::ShowAnswer) => {
                 let round = self.rounds.last().unwrap();
@@ -299,10 +377,13 @@ impl Game {
                             artist: round.artist(),
                             album_cover_url: round.album_cover_url(),
                         }),
+                        round: self.rounds.len(),
                     },
                 ))
                 .await;
-                self.state = GameState::WaitingOnRoundStart;
+                self.state = GameState::WaitingOnRoundStart {
+                    round: self.rounds.len(),
+                };
             }
             (state, event) => tracing::warn!(?state, ?event, "Unexpected event for this state"),
         }
@@ -327,16 +408,11 @@ impl Game {
 }
 
 pub mod spotify {
-    use std::{
-        collections::{HashMap, hash_map::Entry},
-        io::Write,
-        sync::Arc,
-    };
+    use std::sync::Arc;
 
-    use axum::body::Bytes;
     use librespot::{
         connect::{ConnectConfig, LoadRequest, LoadRequestOptions, Spirc},
-        core::{FileId, Session, SessionConfig, SpotifyId},
+        core::{Session, SessionConfig, SpotifyId},
         discovery::Credentials,
         metadata::{Metadata, Playlist, Track},
         oauth::OAuthToken,

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -10,16 +12,11 @@ pub struct Buzz;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct SubmitScore {
-    pub round: i32,
-    pub player: String,
     pub score: f32,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
-pub struct PlayerGuessed {
-    pub player: String,
-    pub round: i32,
-}
+pub struct PlayerGuessed;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct StartRound;
@@ -47,21 +44,14 @@ pub struct PlayerJoined {
     pub username: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct PlayerIsGuessing {
-    pub username: String,
-    /// Server timestamp when player started guessing in ms
-    pub timestamp: i64,
-    /// Total duration for player to guess in ms
-    /// Player turn ends at timestamp + guess_duration server time
-    pub guess_duration: i64,
-}
+// #[derive(Clone, Serialize, Deserialize, Debug)]
+// pub struct UpdateScore {
+//     pub score: Vec<f32>,
+//     pub player: String,
+// }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
-pub struct UpdateScore {
-    pub score: Vec<f32>,
-    pub player: String,
-}
+pub struct UpdateScoreBoard(pub HashMap<String, Vec<(usize, f32)>>);
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct CorrectAnswer {
@@ -74,6 +64,7 @@ pub struct CorrectAnswer {
 #[serde(tag = "state", content = "params", rename_all = "snake_case")]
 pub enum GameStateUpdate {
     WaitingOnRoundStart {
+        round: usize,
         last_round_answer: Option<CorrectAnswer>,
     },
     Listening {
@@ -91,8 +82,8 @@ pub enum GameStateUpdate {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ClientBoundPacket {
-    PlayerJoined(PlayerJoined),
-    UpdateScore(UpdateScore),
+    // UpdateScore(UpdateScore),
+    UpdateScoreBoard(UpdateScoreBoard),
     UpdateGameState(GameStateUpdate),
 }
 

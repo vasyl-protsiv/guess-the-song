@@ -3,14 +3,6 @@
 import { useState, useEffect, useRef } from "react"
 import "./App.css"
 
-// import TimerButton from "./components/TimerButton.jsx";
-
-// function now() {
-//   const now = performance.now();
-//   console.log("now", now);
-//   return now;
-// }
-
 function RadialProgressBar({ progress, children }) {
   const size = 180;
   const strokeThickness = 8;
@@ -59,104 +51,66 @@ function RadialProgressBar({ progress, children }) {
   );
 }
 
-function RadialProgressBarOld({ duration, size = 180, timeRemaining = null, children }) {
-  const [elapsed, setElapsed] = useState(0);
-  // const [elapsed, setElapsed] = useState(null);//duration - (timeRemaining ?? duration));
+function mergeScores(a, b) {
+  const result = [];
+  let i = 0, j = 0;
 
-  const requestRef = useRef();
-  // console.log("time remaining is ", timeRemaining, " duration is ", duration);
-  // const startRef = useRef(timeRemaining ? document.timeline.currentTime - duration + timeRemaining : null);
-  const startRef = useRef(null);
-  if (startRef.current === null) {
-    // setElapsed();
-    startRef.current = performance.now() - duration + (timeRemaining ?? duration);
-  }
-  // const startRef = useRef(null);
+  while (i < a.length && j < b.length) {
+    const roundA = a[i][0];
+    const roundB = b[j][0];
 
-  const strokeThickness = 8;
-
-  const radius = (size - strokeThickness) / 2; // leave space for stroke
-  const circumference = 2 * Math.PI * radius;
-
-  useEffect(() => {
-    console.log("doing effect");
-    function step(timestamp) {
-      // if (!startRef.current) startRef.current = timestamp - elapsed;
-      const diff = timestamp - startRef.current;
-      if (diff >= duration) {
-        console.log("reset start");
-        startRef.current = null;
-        setElapsed(duration);
-        cancelAnimationFrame(requestRef.current);
-        return;
+    if (roundA < roundB) {
+      result.push(a[i++]);
+    } else if (roundA > roundB) {
+      result.push(b[j++]);
+    } else {
+      if (b[j][1] !== 0) {
+        result.push(b[j]);
       }
-      setElapsed(diff);
-      requestRef.current = requestAnimationFrame(step);
+      i++;
+      j++;
     }
+  }
+  while (i < a.length) {
+    result.push(a[i++]);
+  }
+  while (j < b.length) {
+    result.push(b[j++]);
+  }
+  return result;
+}
 
-    requestRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(requestRef.current);
-  }, [startRef.current]);
+// function mergeScoreBoards(objA, objB) {
+//   const result = {};
+//   const players = new Set([...Object.keys(objA), ...Object.keys(objB)]);
+//   for (const name of players) {
+//     const a = objA[name] || [];
+//     const b = objB[name] || [];
+//     result[name] = mergeScoreBoard(a, b);
+//   }
 
-  const progress = Math.min(elapsed / duration, 1);
-  const dashoffset = circumference * (1 - progress);
+//   return result;
+// }
 
-  return (
-    <div
-      className="timer-wrapper"
-      // style={{ width: size, height: size, position: "relative" }}
-      style={{ height: size, position: "relative" }}
-    >
-      <svg
-        className="progress-ring"
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-      >
-        <defs>
-          <linearGradient id="ringGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-            {/* <stop offset="0%" stopColor="#4ADE80" />
-            <stop offset="100%" stopColor="#06B6D4" /> */}
-            <stop offset="0%" stopColor="hsl(142, 19%, 58%)" />
-            <stop offset="100%" stopColor="hsl(189, 25%, 43%)" />
 
-          </linearGradient>
-        </defs>
+function mergeScoreBoards(boardA, boardB) {
+  const allPlayers = new Set([...boardA.keys(), ...boardB.keys()]);
+  const entries = [];
+  for (const name of allPlayers) {
+    const a = boardA.get(name) || [];
+    const b = boardB.get(name) || [];
+    const mergedScores = mergeScores(a, b);
+    const total = mergedScores.reduce((s, [, v]) => s + v, 0);
+    entries.push({ name, scores: mergedScores, total });
+  }
 
-        {/* Background track */}
-        {/* {<circle
-          className="ring-track"
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="#e6e6e6"
-          strokeWidth={strokeThickness}
-          fill="none"
-        />} */}
+  entries.sort((x, y) => y.total - x.total);
 
-        {/* Progress ring; rotate so start at top */}
-        <circle
-          className="ring-progress"
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="url(#ringGradient)"
-          // stroke="hsla(235, 20%, 40%, 1.00)"
-          strokeWidth={strokeThickness}
-          strokeLinecap="round"
-          fill="none"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashoffset}
-          style={{
-            transform: "rotate(-90deg)",
-            transformOrigin: "50% 50%",
-            // transition: "stroke-dashoffset 0.1s linear"
-          }}
-        />
-      </svg>
-      {children}
-    </div>
-  );
+  const result = new Map();
+  for (const { name, scores } of entries) {
+    result.set(name, scores);
+  }
+  return result;
 }
 
 function App() {
@@ -165,55 +119,35 @@ function App() {
   const [isConnected, setIsConnected] = useState(false)
   const [players, setPlayers] = useState([])
   const [scores, setScores] = useState({})
+  const [scoreBoard, setScoreBoard] = useState(new Map())
   const [inputUsername, setInputUsername] = useState("")
   const [startTime, setStartTime] = useState(null)
+
+  const sendSubmit = (score) => {
+    // setScore(score);
+    sendMessage("submit_score", {
+      player: username,
+      round: 1,
+      score
+    })
+  }
+
+  // const handleChange = (e) => {
+  //   submitScore(Number(e.target.value))
+  // }
 
   const wsRef = useRef(null)
 
   useEffect(() => {
-    if (username && !wsRef.current) {
-      connectWebSocket()
+    console.log("use effect ws")
+    // if (username && !wsRef.current) {
+    //   connectWebSocket()
+    // }
+    if (!username) {
+      return;
     }
+    console.log("have username")
 
-    return () => {
-      if (wsRef.current) {
-        wsRef.current.close()
-      }
-    }
-  }, [username])
-
-  const requestRef = useRef(null);
-  const [progress, setProgress] = useState(null);
-
-  useEffect(() => {
-    console.log("doing effect");
-    function step(timestamp) {
-      if (startTime === null) {
-        cancelAnimationFrame(requestRef.current);
-        return;
-      }
-      // if (!startRef.current) startRef.current = timestamp - elapsed;
-      const diff = timestamp - startTime;
-      // console.log("ts", timestamp, "startTinme", startTime, "diff", diff, "gs", gameState);
-
-      // console.log("diff", diff, startTime, gameState);
-      if (diff >= gameState.params.total_duration_ms) {
-        // console.log("reset start");
-        // startRef.current = null;
-        setStartTime(null);
-        setProgress(1.0);
-        cancelAnimationFrame(requestRef.current);
-        return;
-      }
-      setProgress((performance.now() - startTime) / gameState.params.total_duration_ms);
-      requestRef.current = requestAnimationFrame(step);
-    }
-
-    requestRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(requestRef.current);
-  }, [startTime]);
-
-  const connectWebSocket = () => {
     // const ws = new WebSocket("ws://" + location.host + "/ws")
     // const ws = new WebSocket("ws://127.0.0.1:3000/ws")
     const ws = new WebSocket("ws://192.168.0.254:3000/ws")
@@ -231,6 +165,8 @@ function App() {
     }
 
     ws.onmessage = (event) => {
+      console.log("on message", event.data)
+
       const packet = JSON.parse(event.data)
       handleServerMessage(packet)
     }
@@ -243,7 +179,72 @@ function App() {
     ws.onerror = (error) => {
       console.error("WebSocket error:", error)
     }
-  }
+
+    // connectWebSocket(ws)
+
+    return () => {
+      console.log("cleanup")
+
+      if (wsRef.current) {
+        console.log("closing ws")
+
+        wsRef.current.close()
+        wsRef.current = null;
+      }
+    }
+  }, [username])
+
+  const requestRef = useRef(null);
+  const [progress, setProgress] = useState(null);
+
+  useEffect(() => {
+    function step(timestamp) {
+      if (startTime === null) {
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+      const diff = timestamp - startTime;
+      if (diff >= gameState.params.total_duration_ms) {
+        setStartTime(null);
+        setProgress(1.0);
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+      setProgress((performance.now() - startTime) / gameState.params.total_duration_ms);
+      requestRef.current = requestAnimationFrame(step);
+    }
+
+    requestRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [startTime]);
+
+  // const connectWebSocket = (ws) => {
+
+  //   ws.onopen = () => {
+  //     setIsConnected(true)
+  //     // Send join message
+  //     ws.send(
+  //       JSON.stringify({
+  //         type: "join",
+  //         data: { username },
+  //       }),
+  //     )
+  //   }
+
+  //   ws.onmessage = (event) => {
+  //     const packet = JSON.parse(event.data)
+  //     handleServerMessage(packet)
+  //   }
+
+  //   ws.onclose = () => {
+  //     setIsConnected(false)
+  //     wsRef.current = null
+  //   }
+
+  //   ws.onerror = (error) => {
+  //     console.error("WebSocket error:", error)
+  //   }
+  // }
 
   const handleServerMessage = (packet) => {
     switch (packet.type) {
@@ -256,10 +257,43 @@ function App() {
           [packet.data.player]: packet.data.score,
         }))
         break
+      case "update_score_board":
+        setScoreBoard((prev) => mergeScoreBoards(prev, new Map(Object.entries(packet.data))));
+        break
+
       case "update_game_state":
         console.log("now game state is ", packet.data);
+        // console.log("here", gameState?.state, gameState?.state == "waiting_on_round_start", packet.data.state, packet.data.state == "listening")
         setGameState(packet.data)
+        if (packet.data.State) {
+          setGameState(packet.data)
+        }
+        // setGameState(prevState => {
+        //   if (prevState?.state === "waiting_on_round_start" && packet.data.state === "listening") {
+        //     // const round = packet.data.params.round;
+        //     console.log("new round started", packet.data, packet.data.params.round);
+        //     setScores(prev => {
+        //       return Object.fromEntries(
+        //         Object.entries(prev).map(([player, arr]) => {
+        //           const newArr = [...arr];
+        //           newArr[packet.data.params.round - 1] = 0.0;
+        //           return [player, newArr];
+        //         })
+        //       );
+        //     });
+        //   }
+        //   return packet.data
+        // })
         setStartTime(packet.data?.params ? performance.now() - packet.data.params.total_duration_ms + packet.data.params.time_remaining_ms : null);
+        // if (gameState?.state == "waiting_on_round_start" && packet.data.state == "listening")
+        // {
+        //   console.log("new round started");
+        //   setScores(prev => {
+        //     return Object.fromEntries(
+        //       Object.entries(prev).map(([player, arr]) => [player, [...arr, 0.0]])
+        //     );
+        //   });
+        // }
         break
     }
   }
@@ -286,10 +320,7 @@ function App() {
   }
 
   const handlePlayerGuessed = () => {
-    sendMessage("player_guessed", {
-      player: username,
-      round: 1, // You might want to track round number
-    })
+    sendMessage("player_guessed")
   }
 
   const handleShowAnswer = () => {
@@ -302,6 +333,18 @@ function App() {
 
   const formatTime = (ms) => {
     return Math.ceil(ms / 1000)
+  }
+
+  const getNonZeroScores = () => {
+    const result = [];
+    for (const player of Object.keys(scores)) {
+      const playerScores = scores[player];
+      if (playerScores.length === 0) continue;
+      const lastScore = playerScores[playerScores.length - 1];
+      if (lastScore === 0) continue;
+      result.push([player, lastScore]);
+    }
+    return result.sort((a, b) => b[1] - a[1]);
   }
 
   if (!username) {
@@ -352,7 +395,7 @@ function App() {
           <span className="connection-status">● Connected</span>
         </div>
       </header>
-
+      <h1>{JSON.stringify(Array.from(scoreBoard.entries()))}</h1>
       {/* <div className="players-section">
         <h3>Players ({players.length})</h3>
         <div className="players-list">
@@ -385,6 +428,30 @@ function App() {
                   />
                   <h1>{gameState.params.last_round_answer.name}</h1>
                   <h2>{gameState.params.last_round_answer.artist}</h2>
+
+                  <ScoreSelector handleSubmitScore={sendSubmit} />
+                  {
+                    Array.from(scoreBoard.entries()).map(
+                      ([player, scores]) => {
+                        const total = scores.reduce((sum, [, value]) => sum + value, 0);
+                        let last = 0.0;
+                        if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
+                          last = scores[scores.length - 1][1];
+                        }
+                        return (
+                          <div key={player} className="player-score">
+                            {player}: {total}
+                            {last !== 0 && (
+                              <>{" "}
+                                <span style={{ color: last > 0 ? "#4db34d" : "#ff5722" }}>
+                                  ({last > 0 ? `+${last}` : last})
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })
+                  }
                 </>)
             }
             <h2>Ready to start a new round?</h2>
@@ -514,3 +581,34 @@ function App() {
 }
 
 export default App
+
+function ScoreSelector({ handleSubmitScore }) {
+  const [score, setScore] = useState(0.0);
+
+  const submitScore = (s) => {
+    setScore(s);
+    handleSubmitScore(s);
+  }
+
+  return <div>
+    <label htmlFor="score" style={{ marginRight: "0.5rem" }}>
+      Your score:
+    </label>
+    <input
+      id="score"
+      type="number"
+      value={score}
+      onChange={(e) => submitScore(Number(e.target.value))}
+      step={0.5}
+      min={-10}
+      max={10}
+      style={{ width: "40px" }} />
+    <div>
+      <button className="score-button" type="button" style={{ color: "#ff5722" }} onClick={() => submitScore(-1)}>-1</button>
+      <button className="score-button" type="button" style={{ color: "hsl(205 10% 80%)" }} onClick={() => submitScore(0)}>0</button>
+      <button className="score-button" type="button" style={{ color: "#4db34d" }} onClick={() => submitScore(0.5)}>0.5</button>
+      <button className="score-button" type="button" style={{ color: "#4db34d" }} onClick={() => submitScore(1)}>1</button>
+    </div>
+  </div>;
+}
+

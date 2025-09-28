@@ -13,7 +13,7 @@ use librespot::oauth::OAuthClientBuilder;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tower_http::services::ServeDir;
-use tracing::{info, warn};
+use tracing::warn;
 
 pub mod game;
 pub mod protocol;
@@ -98,7 +98,10 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
                     );
                 }
                 protocol::ServerBoundPacket::Buzz(_) => game.buzz(username.clone()).await?,
-                protocol::ServerBoundPacket::SubmitScore(submit_score) => todo!(),
+                protocol::ServerBoundPacket::SubmitScore(submit_score) => {
+                    game.submit_score(username.clone(), submit_score.score)
+                        .await?
+                }
                 protocol::ServerBoundPacket::StartRound(_) => {
                     game.start_round(username.clone()).await?
                 }
@@ -122,6 +125,7 @@ async fn ws_handler(
     State(state): State<AppState>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
 ) -> impl IntoResponse {
+    tracing::info!(%remote, "ws connected");
     ws.on_upgrade(async move |socket| handle_ws_connection(socket, state.game).await.unwrap())
 }
 
@@ -131,10 +135,10 @@ async fn album_cover_handler(
 ) -> impl IntoResponse {
     tracing::info!(key, "Album cover requested");
     if let Some(bytes) = state.cover_cache.get(key).await {
-            // Response::builder()
-            //     .status(StatusCode::OK)
-            //     .header(header::CONTENT_TYPE, "image/jpeg")
-            //     .body(Bytes::from(bytes))
+        // Response::builder()
+        //     .status(StatusCode::OK)
+        //     .header(header::CONTENT_TYPE, "image/jpeg")
+        //     .body(Bytes::from(bytes))
 
         return bytes.into_response();
     }
@@ -209,7 +213,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 pub mod cover_cache {
-    use std::collections::{HashMap, hash_map::Entry};
+    use std::collections::HashMap;
 
     use axum::body::Bytes;
     use librespot::core::{FileId, Session};
@@ -291,17 +295,13 @@ pub mod cover_cache {
                         .await
                 }
                 CoverCacheMessage::Get { key, respond_to } => {
-                    respond_to.send(cache.get(&key));
+                    respond_to.send(cache.get(&key)).ok();
                 }
             }
         }
     }
 
     impl CoverCache {
-        fn store(&mut self, key: String, bytes: Bytes) {
-            self.album_cover_cache.insert(key, bytes);
-        }
-
         async fn download_spotify_album_cover(
             &mut self,
             key: String,
@@ -309,10 +309,11 @@ pub mod cover_cache {
             session: Session,
         ) {
             tracing::info!(key, ?image_id, "Downloading album cover from spotify");
-            if !self.album_cover_cache.contains_key(&key) {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.album_cover_cache.entry(key)
+            {
                 match session.spclient().get_image(&image_id).await {
                     Ok(image) => {
-                        self.album_cover_cache.insert(key, image);
+                        e.insert(image);
                     }
                     Err(e) => tracing::error!(?e, "Failed to download spotify album cover"),
                 }
@@ -320,7 +321,7 @@ pub mod cover_cache {
         }
 
         fn get(&self, key: &str) -> Option<Bytes> {
-            self.album_cover_cache.get(key).map(|b| b.clone())
+            self.album_cover_cache.get(key).cloned()
         }
 
         // async fn download_album_cover(
