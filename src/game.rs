@@ -6,9 +6,10 @@ use crate::protocol;
 
 #[derive(Default)]
 pub struct Player {
-    pub scores: Vec<f32>,
-    pub username: String,
+    scores: Vec<f32>,
+    username: String,
     sender: Option<tokio::sync::mpsc::Sender<protocol::ClientBoundPacket>>,
+    confirmed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +42,7 @@ enum GameEvent {
     SubmitScore {
         score: f32,
     },
+    PlayerDisconnected,
 }
 
 struct Game {
@@ -114,6 +116,13 @@ impl GameHandle {
     pub async fn submit_score(&self, player: String, score: f32) -> anyhow::Result<()> {
         self.sender
             .send((GameEvent::SubmitScore { score }, player))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn disconnect(&self, player: String) -> anyhow::Result<()> {
+        self.sender
+            .send((GameEvent::PlayerDisconnected, player))
             .await?;
         Ok(())
     }
@@ -220,21 +229,44 @@ impl Game {
         tracing::debug!(?event, ?username, "Precessing game event");
         match (&self.state, event) {
             (_, GameEvent::PlayerJoined { sender }) => {
-                if let Some(player) = self.players.iter_mut().find(|p| p.username == username) {
-                    player.sender = Some(sender.clone());
+                if let Some(idx) = self.players.iter().position(|p| p.username == username) {
+                    let update = protocol::PlayerUpdate {
+                        scores: None,
+                        online: Some(true),
+                        confirmed: None,
+                    };
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                        protocol::UpdatePlayers([(username.clone(), update)].into()),
+                    ))
+                    .await;
+                    self.players[idx].sender = Some(sender.clone());
                 } else {
-                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateScoreBoard(
-                        protocol::UpdateScoreBoard([(username.clone(), Vec::new())].into()),
+                    let update = protocol::PlayerUpdate {
+                        scores: Some(Vec::new()),
+                        online: Some(true),
+                        confirmed: Some(false),
+                    };
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                        protocol::UpdatePlayers([(username.clone(), update)].into()),
                     ))
                     .await;
 
                     let scores = vec![0.0; self.rounds.len()];
                     self.players.push(Player {
                         scores,
-                        username,
+                        username: username.clone(),
                         sender: Some(sender.clone()),
+                        confirmed: false,
                     });
                 }
+
+                let client_players_state = self.client_players_state();
+                sender
+                    .send(protocol::ClientBoundPacket::UpdatePlayers(
+                        client_players_state,
+                    ))
+                    .await
+                    .ok();
 
                 let client_game_state = self.client_game_state();
                 sender
@@ -242,39 +274,30 @@ impl Game {
                         client_game_state,
                     ))
                     .await
-                    .ok();
-
-                let scoreboard = self
-                    .players
-                    .iter()
-                    .map(|p| {
-                        let scores = p
-                            .scores
-                            .iter()
-                            .copied()
-                            .enumerate()
-                            .filter(|(_, s)| *s != 0.0)
-                            .collect::<Vec<_>>();
-                        (p.username.clone(), scores)
+                    .inspect_err(|e| {
+                        tracing::warn!(?e, "Failed to send packet to player {}", username)
                     })
-                    .collect::<HashMap<_, _>>();
-                sender
-                    .send(protocol::ClientBoundPacket::UpdateScoreBoard(
-                        protocol::UpdateScoreBoard(scoreboard),
-                    ))
-                    .await
                     .ok();
-                // for player in &self.players {
-                //     sender
-                //         .send(protocol::ClientBoundPacket::UpdateScore(
-                //             protocol::UpdateScore {
-                //                 score: player.scores.clone(),
-                //                 player: player.username.clone(),
-                //             },
-                //         ))
-                //         .await
-                //         .ok();
-                // }
+            }
+            (_, GameEvent::PlayerDisconnected) => {
+                let player = self
+                    .players
+                    .iter_mut()
+                    .find(|p| p.username == username)
+                    .unwrap();
+                player.sender = None;
+
+                tracing::warn!(%username, "Player has disconnected");
+
+                let update = protocol::PlayerUpdate {
+                    scores: None,
+                    online: Some(false),
+                    confirmed: None,
+                };
+                self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                    protocol::UpdatePlayers([(username.clone(), update)].into()),
+                ))
+                .await;
             }
             (GameState::WaitingOnRoundStart { round }, GameEvent::SubmitScore { score }) => {
                 let player = self
@@ -282,41 +305,72 @@ impl Game {
                     .iter_mut()
                     .find(|p| p.username == username)
                     .unwrap();
-                if let Some(current_score) = player.scores.last_mut() {
+                if let Some(current_score) = player.scores.last_mut()
+                    && *current_score != score
+                {
                     *current_score = score;
-                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateScoreBoard(
-                        protocol::UpdateScoreBoard(
-                            [(username, [(round - 1, score)].into())].into(),
-                        ),
+                    let update = protocol::PlayerUpdate {
+                        scores: Some([(round - 1, score)].into()),
+                        online: None,
+                        confirmed: Some(false),
+                    };
+
+                    self.reset_confirmations().await;
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                        protocol::UpdatePlayers([(username, update)].into()),
                     ))
                     .await;
                 }
             }
-            (GameState::WaitingOnRoundStart { round }, GameEvent::StartRound) => {
-                let duration = tokio::time::Duration::from_secs(10);
-                let round = self.provider.new_round(duration.as_millis() as i64).await?;
-                self.rounds.push(round);
-                for player in &mut self.players {
-                    player.scores.push(0.0);
-                    assert_eq!(player.scores.len(), self.rounds.len());
+            (GameState::WaitingOnRoundStart { .. }, GameEvent::StartRound) => {
+                let player = self
+                    .players
+                    .iter_mut()
+                    .find(|p| p.username == username)
+                    .unwrap();
+                if !player.confirmed {
+                    player.confirmed = true;
+
+                    let update = protocol::PlayerUpdate {
+                        scores: None,
+                        online: None,
+                        confirmed: Some(true),
+                    };
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                        protocol::UpdatePlayers([(username.clone(), update)].into()),
+                    ))
+                    .await;
                 }
-                self.buzzed_players.clear();
 
-                let started = tokio::time::Instant::now();
-                let deadline = started + duration;
+                let confirmed = self
+                    .players
+                    .iter()
+                    .all(|p| p.confirmed || p.sender.is_none());
 
-                self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                    protocol::GameStateUpdate::Listening {
-                        time_remaining_ms: duration.as_millis() as i64,
-                        total_duration_ms: duration.as_millis() as i64,
-                    },
-                ))
-                .await;
+                if confirmed {
+                    let duration = tokio::time::Duration::from_secs(10);
+                    let round = self.provider.new_round(duration.as_millis() as i64).await?;
+                    self.rounds.push(round);
+                    for player in &mut self.players {
+                        player.scores.push(0.0);
+                        assert_eq!(player.scores.len(), self.rounds.len());
+                    }
+                    self.buzzed_players.clear();
 
-                self.state = GameState::Listening {
-                    deadline,
-                    started,
-                };
+                    let started = tokio::time::Instant::now();
+                    let deadline = started + duration;
+
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
+                        protocol::GameStateUpdate::Listening {
+                            time_remaining_ms: duration.as_millis() as i64,
+                            total_duration_ms: duration.as_millis() as i64,
+                        },
+                    ))
+                    .await;
+                    self.reset_confirmations().await;
+
+                    self.state = GameState::Listening { deadline, started };
+                }
             }
             (GameState::Listening { .. }, GameEvent::Buzz) => {
                 if self.buzzed_players.insert(username.clone()) {
@@ -363,43 +417,104 @@ impl Game {
                 ))
                 .await;
 
-                self.state = GameState::Listening {
-                    deadline,
-                    started,
-                };
+                self.state = GameState::Listening { deadline, started };
             }
             (GameState::WaitingOnCorrectAnswer, GameEvent::ShowAnswer) => {
-                let round = self.rounds.last().unwrap();
-                self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                    protocol::GameStateUpdate::WaitingOnRoundStart {
-                        last_round_answer: Some(protocol::CorrectAnswer {
-                            name: round.name(),
-                            artist: round.artist(),
-                            album_cover_url: round.album_cover_url(),
-                        }),
+                let player = self
+                    .players
+                    .iter_mut()
+                    .find(|p| p.username == username)
+                    .unwrap();
+                if !player.confirmed {
+                    player.confirmed = true;
+
+                    let update = protocol::PlayerUpdate {
+                        scores: None,
+                        online: None,
+                        confirmed: Some(true),
+                    };
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+                        protocol::UpdatePlayers([(username.clone(), update)].into()),
+                    ))
+                    .await;
+                }
+
+                let confirmed = self
+                    .players
+                    .iter()
+                    .all(|p| p.confirmed || p.sender.is_none());
+
+                if confirmed {
+                    self.reset_confirmations().await;
+                    let round = self.rounds.last().unwrap();
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
+                        protocol::GameStateUpdate::WaitingOnRoundStart {
+                            last_round_answer: Some(protocol::CorrectAnswer {
+                                name: round.name(),
+                                artist: round.artist(),
+                                album_cover_url: round.album_cover_url(),
+                            }),
+                            round: self.rounds.len(),
+                        },
+                    ))
+                    .await;
+                    self.state = GameState::WaitingOnRoundStart {
                         round: self.rounds.len(),
-                    },
-                ))
-                .await;
-                self.state = GameState::WaitingOnRoundStart {
-                    round: self.rounds.len(),
-                };
+                    };
+                }
             }
             (state, event) => tracing::warn!(?state, ?event, "Unexpected event for this state"),
         }
         Ok(())
     }
 
-    async fn broadcast_packet(&mut self, packet: protocol::ClientBoundPacket) {
-        let futures = self.players.iter_mut().map(|player| async {
-            if let Some(sender) = player.sender.as_mut() {
+    async fn reset_confirmations(&mut self) {
+        let mut updates = HashMap::new();
+        for player in &mut self.players {
+            if player.confirmed {
+                player.confirmed = false;
+                let update = protocol::PlayerUpdate {
+                    scores: None,
+                    online: None,
+                    confirmed: Some(false),
+                };
+                updates.insert(player.username.clone(), update);
+            }
+        }
+        self.broadcast_packet(protocol::ClientBoundPacket::UpdatePlayers(
+            protocol::UpdatePlayers(updates),
+        ))
+        .await;
+    }
+
+    fn client_players_state(&self) -> protocol::UpdatePlayers {
+        protocol::UpdatePlayers(
+            self.players
+                .iter()
+                .map(|p| {
+                    let scores = p
+                        .scores
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|(_, s)| *s != 0.0)
+                        .collect::<Vec<_>>();
+                    let update = protocol::PlayerUpdate {
+                        scores: Some(scores),
+                        online: Some(p.sender.is_some()),
+                        confirmed: Some(p.confirmed),
+                    };
+                    (p.username.clone(), update)
+                })
+                .collect::<HashMap<_, _>>(),
+        )
+    }
+
+    async fn broadcast_packet(&self, packet: protocol::ClientBoundPacket) {
+        let futures = self.players.iter().map(|player| async {
+            if let Some(sender) = player.sender.as_ref() {
                 if let Err(e) = sender.send(packet.clone()).await {
-                    tracing::error!(
-                        ?e,
-                        "Failed to send packet to player {}. Disconnecting",
-                        player.username
-                    );
-                    player.sender = None;
+                    tracing::warn!(?e, "Failed to send packet to player {}", player.username);
                 }
             }
         });
@@ -493,7 +608,6 @@ pub mod spotify {
 
             let credentials = Credentials::with_access_token(&oauth_token.access_token);
             let backend = audio_backend::find(None).unwrap();
-
             let session = Session::new(session_config, None);
 
             let player = Player::new(
@@ -540,30 +654,16 @@ pub mod spotify {
             self.session.clone()
         }
 
-        // pub async fn download_album_cover(&mut self, image_id: FileId) -> anyhow::Result<Bytes> {
-        //     let file = match self.album_cover_cache.entry(image_id) {
-        //         Entry::Occupied(o) => o.into_mut(),
-        //         Entry::Vacant(v) => {
-        //             let file_value = self.session.spclient().get_image(&image_id).await?;
-        //             v.insert(file_value)
-        //         }
-        //     };
-        //     Ok(file.clone())
-        // }
-
         pub async fn new_round(&self, duration: i64) -> anyhow::Result<Round> {
             info!(self.playlist.length, "playlist length");
             let tracks = self.playlist.tracks().collect::<Vec<_>>();
             let track_id = tracks.choose(&mut rng()).unwrap();
             let track = Track::get(&self.session, track_id).await.unwrap();
             let album_cover_id = track.album.covers.0[0].id;
-            let key = format!("{}.png", album_cover_id);
+            let key = format!("{album_cover_id}.png");
             self.cover_cache
                 .store_spotify(key.clone(), album_cover_id, self.session.clone())
                 .await?;
-            // let album_cover = self.session.spclient().get_image(&album_cover_id).await?;
-            // let mut file = std::fs::File::create(album_cover_id.to_base16()?)?;
-            // file.write_all(album_cover.as_ref())?;
             let start_ts = rng().random_range(0..track.duration - 10000) as i64;
             self.spirc.activate()?;
             self.spirc
@@ -582,7 +682,7 @@ pub mod spotify {
                 track,
                 start_ts,
                 duration,
-                album_cover: format!("/album_cover/{}", key),
+                album_cover: format!("/album_cover/{key}"),
             })
         }
 

@@ -117,6 +117,7 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
             }
         }
     }
+    game.disconnect(username).await?;
     Ok(())
 }
 
@@ -135,11 +136,6 @@ async fn album_cover_handler(
 ) -> impl IntoResponse {
     tracing::info!(key, "Album cover requested");
     if let Some(bytes) = state.cover_cache.get(key).await {
-        // Response::builder()
-        //     .status(StatusCode::OK)
-        //     .header(header::CONTENT_TYPE, "image/jpeg")
-        //     .body(Bytes::from(bytes))
-
         return bytes.into_response();
     }
     axum::http::StatusCode::NOT_FOUND.into_response()
@@ -188,17 +184,10 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState { game, cover_cache };
 
-    // let spotify_api = Router::new()
-    //     .route("album_cover/{file_id}", get(album_cover_handler))
-    //     .with_state(spotify_provider.session());
-
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/album_cover/{key}", get(album_cover_handler))
-        // .nest("/spotify", spotify_api);
-        // .route("/spotify/album_cover/{file_id}", get(
         .fallback_service(ServeDir::new("frontend/dist"))
-        // .with_state(game.clone());
         .with_state(state.clone());
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
