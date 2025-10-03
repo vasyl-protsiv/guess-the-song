@@ -107,6 +107,98 @@ function handlePlayerUpdate(players, updates) {
   return result;
 }
 
+function Settings() {
+  const modalRef = useRef(null);
+
+  return (
+    <dialog ref={modalRef} className="modal">
+      {children}
+    </dialog>
+  );
+}
+
+
+function SettingsDialog({ settings, onSubmit }) {
+  const dialogRef = useRef(null);
+  const [playlist, setPlaylist] = useState('');
+  const [listeningDuration, setListeningDuration] = useState(0);
+  const [guessingDuration, setGuessingDuration] = useState(0);
+
+  useEffect(() => {
+    setPlaylist(settings.playlist_url ?? '');
+    setListeningDuration((settings.listening_duration_ms ?? 0) / 1000.0)
+    setGuessingDuration((settings.guessing_duration_ms ?? 0) / 1000);
+  }, [settings]);
+
+  const open = () => dialogRef.current?.showModal();
+  const close = () => dialogRef.current?.close();
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSubmit({ playlist_url: playlist, listening_duration_ms: listeningDuration * 1000, guessing_duration_ms: guessingDuration * 1000 });
+  };
+
+  return (
+    <>
+      <button id="openSettings" onClick={open}>
+        Settings
+      </button>
+
+      <dialog ref={dialogRef} id="settings">
+        <h2>Settings</h2>
+        <form onSubmit={handleSubmit}>
+          <label htmlFor="playlist">
+            Spotify playlist URI
+          </label>
+          <input
+            type="text"
+            id="playlist"
+            name="playlist"
+            placeholder="spotify:playlist:37i9dQZF1DX1rVvRgjX59F"
+            value={playlist}
+            onChange={e => setPlaylist(e.target.value)}
+            required
+            style={{ width: '100%'}}
+          />
+          <label htmlFor="listening_duration">
+            Listening duration (Seconds)
+          </label>
+          <input
+            type="number"
+            id="listening_duration"
+            name="listening_duration"
+            placeholder="10"
+            value={listeningDuration}
+            onChange={e => setListeningDuration(Number(e.target.value))}
+            required
+            style={{ width: '100%' }}
+          />
+          <label htmlFor="guessing_duration">
+            Guessing duration (Seconds)
+          </label>
+          <input
+            type="number"
+            id="guessing_duration"
+            name="guessing_duration"
+            placeholder="10"
+            value={guessingDuration}
+            onChange={e => setGuessingDuration(Number(e.target.value))}
+            required
+            style={{ width: '100%' }}
+          />
+          <div style={{ marginTop: '1rem' }}>
+            <button type="submit">Save</button>
+            <button type="button" onClick={close} style={{ marginLeft: '0.5rem' }}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
+
 function App() {
   const [gameState, setGameState] = useState(null)
   const [username, setUsername] = useState("")
@@ -114,6 +206,9 @@ function App() {
   const [players, setPlayers] = useState(new Map())
   const [inputUsername, setInputUsername] = useState("")
   const [startTime, setStartTime] = useState(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const settingsRef = useRef(null);
 
   const wsRef = useRef(null)
 
@@ -208,6 +303,9 @@ function App() {
         setGameState(packet.data)
         setStartTime(packet.data?.params?.total_duration_ms ? performance.now() - packet.data.params.total_duration_ms + packet.data.params.time_remaining_ms : null);
         break
+      case "update_settings":
+        setSettings(packet.data)
+        break
     }
   }
 
@@ -233,7 +331,9 @@ function App() {
   }
 
   const handlePlayerGuessed = () => {
-    sendMessage("player_guessed")
+    if (performance.now() - startTime > 1000) {
+      sendMessage("player_guessed")
+    }
   }
 
   const handleShowAnswer = () => {
@@ -284,6 +384,10 @@ function App() {
 
   return (
     <div className="app">
+      <dialog ref={settingsRef} id="settings">
+        <p>settings here</p>
+        <button id="closeSettings" onClick={() => settingsRef.current?.close()} >Close</button>
+      </dialog>
       <header className="game-header">
         <h1>Guess the Song</h1>
         <div className="player-info">
@@ -292,6 +396,8 @@ function App() {
           </span>
           <span className="connection-status">● Connected</span>
         </div>
+        <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
+        {/* <button id="openSettings" onClick={() => settingsRef.current?.showModal() }>Settings</button>         */}
       </header>
 
       <div className="game-area">
@@ -355,7 +461,7 @@ function App() {
           <div className="game-state listening">
             <h2>Listen to the song...</h2>
             <RadialProgressBar progress={progress}>
-              <button className="inside-radial-progress-bar" onClick={handleBuzz}>Buzz</button>
+              <button className="inside-radial-progress-bar" onClick={handleBuzz} onTouchStart={handleBuzz}>Buzz</button>
             </RadialProgressBar>
             <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to listen</span>
           </div>
@@ -374,7 +480,7 @@ function App() {
                   <button onClick={handlePlayerGuessed} className="inside-radial-progress-bar" style={{ background: "hsla(56, 50%, 50%, 1.00)" }}>Done</button>
                 </RadialProgressBar> :
                 <RadialProgressBar progress={progress}>
-                  <button onClick={handleBuzz} className="inside-radial-progress-bar" style={{ background: "hsla(9, 50%, 50%, 1.00)" }}>Buzz</button>
+                  <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar" style={{ background: "hsla(9, 50%, 50%, 1.00)" }}>Buzz</button>
                 </RadialProgressBar>
             }
             <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to guess</span>
@@ -388,7 +494,7 @@ function App() {
               className="button-wrapper"
               style={{ height: 160, position: "relative" }}
             >
-              <button onClick={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
+              <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
             </div>
             <div className="answer-actions">
               <button onClick={handleShowAnswer} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>

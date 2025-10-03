@@ -43,6 +43,9 @@ enum GameEvent {
         score: f32,
     },
     PlayerDisconnected,
+    UpdateSettings {
+        settings: protocol::GameSettings,
+    },
 }
 
 struct Game {
@@ -53,6 +56,7 @@ struct Game {
     buzz_queue: VecDeque<String>,
     buzzed_players: HashSet<String>,
     provider: SpotifyProvider,
+    settings: protocol::GameSettings,
 }
 
 #[derive(Clone)]
@@ -71,6 +75,11 @@ impl GameHandle {
             buzz_queue: VecDeque::new(),
             provider,
             buzzed_players: HashSet::new(),
+            settings: protocol::GameSettings {
+                playlist_url: "spotify:playlist:37i9dQZF1DX1rVvRgjX59F".into(),
+                listening_duration_ms: 10000,
+                guessing_duration_ms: 10000,
+            },
         };
         tokio::spawn(run_game_loop(game));
 
@@ -126,6 +135,17 @@ impl GameHandle {
             .await?;
         Ok(())
     }
+
+    pub async fn update_settings(
+        &self,
+        player: String,
+        settings: protocol::GameSettings,
+    ) -> anyhow::Result<()> {
+        self.sender
+            .send((GameEvent::UpdateSettings { settings }, player))
+            .await?;
+        Ok(())
+    }
 }
 
 async fn run_game_loop(mut game: Game) {
@@ -165,7 +185,8 @@ impl Game {
 
     async fn on_guessing_finished(&mut self) {
         if let Some(player) = self.buzz_queue.pop_front() {
-            let duration = tokio::time::Duration::from_secs(10);
+            let duration =
+                tokio::time::Duration::from_millis(self.settings.guessing_duration_ms as u64);
             let started = tokio::time::Instant::now();
             let deadline = started + duration;
             self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
@@ -226,7 +247,7 @@ impl Game {
     }
 
     async fn handle_event(&mut self, event: GameEvent, username: String) -> anyhow::Result<()> {
-        tracing::debug!(?event, ?username, "Precessing game event");
+        tracing::info!(?event, ?username, "Precessing game event");
         match (&self.state, event) {
             (_, GameEvent::PlayerJoined { sender }) => {
                 if let Some(idx) = self.players.iter().position(|p| p.username == username) {
@@ -266,12 +287,25 @@ impl Game {
                         client_players_state,
                     ))
                     .await
+                    .inspect_err(|e| {
+                        tracing::warn!(?e, "Failed to send packet to player {}", username)
+                    })
                     .ok();
 
                 let client_game_state = self.client_game_state();
                 sender
                     .send(protocol::ClientBoundPacket::UpdateGameState(
                         client_game_state,
+                    ))
+                    .await
+                    .inspect_err(|e| {
+                        tracing::warn!(?e, "Failed to send packet to player {}", username)
+                    })
+                    .ok();
+
+                sender
+                    .send(protocol::ClientBoundPacket::UpdateSettings(
+                        self.settings.clone(),
                     ))
                     .await
                     .inspect_err(|e| {
@@ -348,8 +382,10 @@ impl Game {
                     .all(|p| p.confirmed || p.sender.is_none());
 
                 if confirmed {
-                    let duration = tokio::time::Duration::from_secs(10);
-                    let round = self.provider.new_round(duration.as_millis() as i64).await?;
+                    let duration = tokio::time::Duration::from_millis(
+                        self.settings.listening_duration_ms as u64,
+                    );
+                    let round = self.provider.new_round(duration.as_millis() as i32).await?;
                     self.rounds.push(round);
                     for player in &mut self.players {
                         player.scores.push(0.0);
@@ -370,6 +406,43 @@ impl Game {
                     self.reset_confirmations().await;
 
                     self.state = GameState::Listening { deadline, started };
+                }
+            }
+            (GameState::WaitingOnRoundStart { .. }, GameEvent::UpdateSettings { settings }) => {
+                let mut updated = false;
+                if self.settings.playlist_url != settings.playlist_url {
+                    if let Ok(uri) = self.provider.set_playlist(&settings.playlist_url).await {
+                        tracing::info!(playlist = uri, "Playlist changed succesfully");
+                        self.settings.playlist_url = uri;
+                        updated = true;
+                    } else {
+                        tracing::warn!(
+                            playlist = settings.playlist_url,
+                            "Failed to change playlist"
+                        );
+                    }
+                }
+                if self.settings.guessing_duration_ms != settings.guessing_duration_ms {
+                    self.settings.guessing_duration_ms = settings.guessing_duration_ms;
+                    tracing::info!(
+                        guessing_duration = settings.guessing_duration_ms,
+                        "Guessing duration changed"
+                    );
+                    updated = true;
+                }
+                if self.settings.listening_duration_ms != settings.listening_duration_ms {
+                    self.settings.listening_duration_ms = settings.listening_duration_ms;
+                    tracing::info!(
+                        listening_duration = settings.listening_duration_ms,
+                        "Listening duration changed"
+                    );
+                    updated = true;
+                }
+                if updated {
+                    self.broadcast_packet(protocol::ClientBoundPacket::UpdateSettings(
+                        self.settings.clone(),
+                    ))
+                    .await;
                 }
             }
             (GameState::Listening { .. }, GameEvent::Buzz) => {
@@ -563,7 +636,7 @@ pub mod spotify {
         /// Segment start timestamp in milliseconds
         start_ts: i64,
         /// Segment duration in milliseconds
-        duration: i64,
+        duration: i32,
         album_cover: String,
     }
 
@@ -587,7 +660,7 @@ pub mod spotify {
             Some(self.album_cover.clone())
         }
 
-        pub fn duration(&self) -> i64 {
+        pub fn duration(&self) -> i32 {
             self.duration
         }
     }
@@ -632,7 +705,6 @@ pub mod spotify {
             });
 
             let playlist_uri = "spotify:playlist:37i9dQZF1DX1rVvRgjX59F";
-
             let id = SpotifyId::from_uri(playlist_uri)?;
             let playlist = Playlist::get(&session, &id).await?;
             Ok(Self {
@@ -643,18 +715,26 @@ pub mod spotify {
             })
         }
 
-        pub async fn set_playlist(&mut self, playlist_uri: &str) -> anyhow::Result<()> {
-            let id = SpotifyId::from_uri(playlist_uri)?;
+        pub async fn set_playlist(&mut self, playlist: &str) -> anyhow::Result<String> {
+            let uri = if let Some(id) = playlist.strip_prefix("https://open.spotify.com/playlist/")
+                && let Some(id) = id.get(..22)
+            {
+                &format!("spotify:playlist:{id}")
+            } else {
+                playlist
+            };
+
+            let id = SpotifyId::from_uri(uri)?;
             let playlist = Playlist::get(&self.session, &id).await?;
             self.playlist = playlist;
-            Ok(())
+            Ok(uri.into())
         }
 
         pub fn session(&self) -> Session {
             self.session.clone()
         }
 
-        pub async fn new_round(&self, duration: i64) -> anyhow::Result<Round> {
+        pub async fn new_round(&self, duration: i32) -> anyhow::Result<Round> {
             info!(self.playlist.length, "playlist length");
             let tracks = self.playlist.tracks().collect::<Vec<_>>();
             let track_id = tracks.choose(&mut rng()).unwrap();
@@ -664,7 +744,7 @@ pub mod spotify {
             self.cover_cache
                 .store_spotify(key.clone(), album_cover_id, self.session.clone())
                 .await?;
-            let start_ts = rng().random_range(0..track.duration - 10000) as i64;
+            let start_ts = rng().random_range(0..track.duration - duration) as i64;
             self.spirc.activate()?;
             self.spirc
                 .load(LoadRequest::from_context_uri(

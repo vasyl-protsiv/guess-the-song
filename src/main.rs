@@ -114,6 +114,10 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
                 protocol::ServerBoundPacket::ShowAnswer(_) => {
                     game.show_answer(username.clone()).await?
                 }
+                protocol::ServerBoundPacket::UpdateSettings(game_settings) => {
+                    game.update_settings(username.clone(), game_settings)
+                        .await?;
+                }
             }
         }
     }

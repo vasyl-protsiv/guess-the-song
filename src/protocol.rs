@@ -27,6 +27,13 @@ pub struct RequestReplay;
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ShowAnswer;
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GameSettings {
+    pub playlist_url: String,
+    pub listening_duration_ms: i64,
+    pub guessing_duration_ms: i64,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerBoundPacket {
@@ -37,6 +44,7 @@ pub enum ServerBoundPacket {
     PlayerGuessed(PlayerGuessed),
     RequestReplay(RequestReplay),
     ShowAnswer(ShowAnswer),
+    UpdateSettings(GameSettings),
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -90,6 +98,7 @@ pub enum GameStateUpdate {
 pub enum ClientBoundPacket {
     UpdatePlayers(UpdatePlayers),
     UpdateGameState(GameStateUpdate),
+    UpdateSettings(GameSettings),
 }
 
 impl ClientBoundPacket {
