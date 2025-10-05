@@ -382,10 +382,11 @@ impl Game {
                     .all(|p| p.confirmed || p.sender.is_none());
 
                 if confirmed {
-                    let duration = tokio::time::Duration::from_millis(
-                        self.settings.listening_duration_ms as u64,
-                    );
-                    let round = self.provider.new_round(duration.as_millis() as i32).await?;
+                    let round = self
+                        .provider
+                        .new_round(self.settings.listening_duration_ms as i32)
+                        .await?;
+                    let duration = tokio::time::Duration::from_millis(round.duration() as u64);
                     self.rounds.push(round);
                     for player in &mut self.players {
                         player.scores.push(0.0);
@@ -598,16 +599,19 @@ impl Game {
 pub mod spotify {
     use std::sync::Arc;
 
+    use anyhow::Context;
     use librespot::{
-        connect::{ConnectConfig, LoadRequest, LoadRequestOptions, Spirc},
-        core::{Session, SessionConfig, SpotifyId},
+        core::{
+            Session, SessionConfig, SpotifyId,
+            cache::Cache,
+        },
         discovery::Credentials,
         metadata::{Metadata, Playlist, Track},
         oauth::OAuthToken,
         playback::{
             audio_backend,
             config::{AudioFormat, PlayerConfig},
-            mixer::{Mixer, MixerConfig, NoOpVolume, softmixer::SoftMixer},
+            mixer::NoOpVolume,
             player::Player,
         },
     };
@@ -625,7 +629,8 @@ pub mod spotify {
     }
 
     pub struct SpotifyProvider {
-        spirc: Spirc,
+        player: Arc<Player>,
+        // spirc: Spirc,
         playlist: Playlist,
         session: Session,
         cover_cache: cover_cache::CoverCacheHandle,
@@ -665,57 +670,73 @@ pub mod spotify {
         }
     }
 
+    const CACHE: &str = ".cache";
+    const CACHE_FILES: &str = ".cache/files";
+
     impl SpotifyProvider {
         pub async fn new(
             oauth_token: OAuthToken,
             cover_cache: cover_cache::CoverCacheHandle,
         ) -> anyhow::Result<Self> {
-            let session_config = SessionConfig::default();
-            let player_config = PlayerConfig::default();
-            let audio_format = AudioFormat::default();
-            let connect_config = ConnectConfig {
-                name: "Guess the Song".to_string(),
-                initial_volume: u16::MAX,
-                ..ConnectConfig::default()
-            };
+            let cache = Cache::new(Some(CACHE), None, Some(CACHE_FILES), None)?;
 
-            let credentials = Credentials::with_access_token(&oauth_token.access_token);
+            let credentials = cache
+                .credentials()
+                .unwrap_or_else(|| Credentials::with_access_token(&oauth_token.access_token));
+
             let backend = audio_backend::find(None).unwrap();
-            let session = Session::new(session_config, None);
+            let session = Session::new(SessionConfig::default(), Some(cache));
+            session.connect(credentials, true).await?;
 
             let player = Player::new(
-                player_config,
+                PlayerConfig::default(),
                 session.clone(),
                 Box::new(NoOpVolume),
-                move || backend(None, audio_format),
+                move || backend(None, AudioFormat::default()),
             );
 
-            let (spirc, spirc_task) = Spirc::new(
-                connect_config,
-                session.clone(),
-                credentials,
-                player,
-                Arc::new(SoftMixer::open(MixerConfig::default())?),
-            )
-            .await?;
-
-            tokio::spawn(async {
-                spirc_task.await;
-                tracing::error!("spirc task finished")
+            let mut player_events = player.get_player_event_channel();
+            tokio::spawn(async move {
+                while let Some(event) = player_events.recv().await {
+                    info!(?event, "player event");
+                }
             });
 
             let playlist_uri = "spotify:playlist:37i9dQZF1DX1rVvRgjX59F";
             let id = SpotifyId::from_uri(playlist_uri)?;
             let playlist = Playlist::get(&session, &id).await?;
+
             Ok(Self {
-                spirc,
                 playlist,
                 session,
                 cover_cache,
+                player,
             })
         }
 
+        async fn update_session(&mut self) -> anyhow::Result<()> {
+            if self.session.is_invalid() {
+                tracing::warn!(
+                    "Session {} is invalid. Trying to reconnect",
+                    self.session.session_id()
+                );
+                let cache = Cache::new(Some(CACHE), None, Some(CACHE_FILES), None)?;
+                let credentials = cache
+                    .credentials()
+                    .context("Saved credentials are missing in cache")?;
+                self.session = Session::new(SessionConfig::default(), Some(cache));
+                self.session
+                    .connect(credentials, true)
+                    .await
+                    .context("While updating session")?;
+                self.player.set_session(self.session.clone());
+                tracing::info!("New sesssion id: {}", self.session.session_id());
+            }
+            Ok(())
+        }
+
         pub async fn set_playlist(&mut self, playlist: &str) -> anyhow::Result<String> {
+            self.update_session().await?;
             let uri = if let Some(id) = playlist.strip_prefix("https://open.spotify.com/playlist/")
                 && let Some(id) = id.get(..22)
             {
@@ -730,33 +751,44 @@ pub mod spotify {
             Ok(uri.into())
         }
 
-        pub fn session(&self) -> Session {
-            self.session.clone()
-        }
-
-        pub async fn new_round(&self, duration: i32) -> anyhow::Result<Round> {
+        pub async fn new_round(&mut self, duration: i32) -> anyhow::Result<Round> {
+            self.update_session().await?;
             info!(self.playlist.length, "playlist length");
             let tracks = self.playlist.tracks().collect::<Vec<_>>();
-            let track_id = tracks.choose(&mut rng()).unwrap();
-            let track = Track::get(&self.session, track_id).await.unwrap();
+
+            let mut track = None;
+            for _ in 0..5 {
+                let track_id = tracks.choose(&mut rng()).unwrap();
+                track = Track::get(&self.session, track_id).await.ok();
+
+                let Some(t) = &track else {
+                    continue;
+                };
+
+                if t.files.is_empty() && t.alternatives.is_empty() {
+                    tracing::warn!(
+                        "Skipping track {} ({}) because of missing files",
+                        t.name,
+                        track_id
+                    );
+                    track = None;
+                } else {
+                    break;
+                }
+            }
+            let Some(track) = track else {
+                anyhow::bail!("Failed to choose valid track")
+            };
+
             let album_cover_id = track.album.covers.0[0].id;
             let key = format!("{album_cover_id}.png");
             self.cover_cache
                 .store_spotify(key.clone(), album_cover_id, self.session.clone())
                 .await?;
-            let start_ts = rng().random_range(0..track.duration - duration) as i64;
-            self.spirc.activate()?;
-            self.spirc
-                .load(LoadRequest::from_context_uri(
-                    track_id.to_uri().unwrap(),
-                    LoadRequestOptions {
-                        start_playing: true,
-                        seek_to: start_ts as u32,
-                        context_options: None,
-                        playing_track: None,
-                    },
-                ))
-                .inspect_err(|e| tracing::error!(?e, "load error"))?;
+            let duration = i32::min(duration, track.duration);
+            let start_ts = rng().random_range(0..=duration) as i64;
+
+            self.player.load(track.id, true, start_ts as u32);
 
             Ok(Round {
                 track,
@@ -766,24 +798,16 @@ pub mod spotify {
             })
         }
 
-        pub async fn replay(&self, round: &Round) -> anyhow::Result<()> {
-            self.spirc.activate()?;
-            self.spirc.load(LoadRequest::from_context_uri(
-                round.track.id.to_uri().unwrap(),
-                LoadRequestOptions {
-                    start_playing: true,
-                    seek_to: round.start_ts as u32,
-                    context_options: None,
-                    playing_track: None,
-                },
-            ))?;
+        pub async fn replay(&mut self, round: &Round) -> anyhow::Result<()> {
+            self.update_session().await?;
+            self.player
+                .load(round.track.id, true, round.start_ts as u32);
             Ok(())
         }
 
-        pub async fn pause(&self) -> anyhow::Result<()> {
-            self.spirc
-                .pause()
-                .inspect_err(|e| tracing::error!(?e, "failed to pause"))?;
+        pub async fn pause(&mut self) -> anyhow::Result<()> {
+            self.update_session().await?;
+            self.player.pause();
             Ok(())
         }
     }
