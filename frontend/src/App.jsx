@@ -1,7 +1,29 @@
-"use client"
-
 import { useState, useEffect, useRef } from "react"
 import "./App.css"
+
+function ScoreRow({ player }) {
+  const { name, total, lastChange, online, ready } = player;
+  const formattedLast =
+    lastChange === 0 || lastChange == null
+      ? "—"
+      : `${lastChange > 0 ? "+" : ""}${lastChange}`;
+  const lastClass =
+    lastChange == null || lastChange === 0
+      ? "last-zero"
+      : lastChange > 0
+        ? "last-up"
+        : "last-down";
+  const status = online ? ready ? "✔" : "" : "⚠︎";
+
+  return (
+    <div className="score-row">
+      <div className="col name">{name}</div>
+      <div className="col total">{total}</div>
+      <div className={`col last ${lastClass}`}>{formattedLast}</div>
+      <div className="col ready">{status}</div>
+    </div>
+  );
+}
 
 function RadialProgressBar({ progress, children }) {
   const size = 180;
@@ -107,17 +129,6 @@ function handlePlayerUpdate(players, updates) {
   return result;
 }
 
-function Settings() {
-  const modalRef = useRef(null);
-
-  return (
-    <dialog ref={modalRef} className="modal">
-      {children}
-    </dialog>
-  );
-}
-
-
 function SettingsDialog({ settings, onSubmit }) {
   const dialogRef = useRef(null);
   const [playlist, setPlaylist] = useState('');
@@ -126,7 +137,7 @@ function SettingsDialog({ settings, onSubmit }) {
 
   useEffect(() => {
     setPlaylist(settings.playlist_url ?? '');
-    setListeningDuration((settings.listening_duration_ms ?? 0) / 1000.0)
+    setListeningDuration((settings.listening_duration_ms ?? 0) / 1000)
     setGuessingDuration((settings.guessing_duration_ms ?? 0) / 1000);
   }, [settings]);
 
@@ -140,12 +151,13 @@ function SettingsDialog({ settings, onSubmit }) {
 
   return (
     <>
-      <button id="openSettings" onClick={open}>
-        Settings
-      </button>
+      <div id="openSettings" onClick={open}>
+        ⚙️
+      </div>
 
       <dialog ref={dialogRef} id="settings">
-        <h2>Settings</h2>
+        <div className="settings-title">Settings</div>
+
         <form onSubmit={handleSubmit}>
           <label htmlFor="playlist">
             Spotify playlist URI
@@ -158,7 +170,7 @@ function SettingsDialog({ settings, onSubmit }) {
             value={playlist}
             onChange={e => setPlaylist(e.target.value)}
             required
-            style={{ width: '100%'}}
+            style={{ width: '100%' }}
           />
           <label htmlFor="listening_duration">
             Listening duration (Seconds)
@@ -202,13 +214,11 @@ function SettingsDialog({ settings, onSubmit }) {
 function App() {
   const [gameState, setGameState] = useState(null)
   const [username, setUsername] = useState("")
-  const [isConnected, setIsConnected] = useState(false)
   const [players, setPlayers] = useState(new Map())
-  const [inputUsername, setInputUsername] = useState("")
   const [startTime, setStartTime] = useState(null)
-  const [showSettings, setShowSettings] = useState(false)
   const [settings, setSettings] = useState(false)
-  const settingsRef = useRef(null);
+
+  console.log(players);
 
   const wsRef = useRef(null)
 
@@ -216,31 +226,16 @@ function App() {
     sendMessage("submit_score", { score })
   }
 
-
-  useEffect(() => {
-    console.log("use effect ws")
-    // if (username && !wsRef.current) {
-    //   connectWebSocket()
-    // }
-    if (!username) {
+  const wsConnect = (username) => {
+    if (wsRef.current !== null && wsRef.current.readyState <= WebSocket.OPEN) {
       return;
     }
-    console.log("have username")
 
-    // const ws = new WebSocket("ws://" + location.host + "/ws")
-    // const ws = new WebSocket("ws://127.0.0.1:3000/ws")
-    const ws = new WebSocket("ws://192.168.0.254:3000/ws")
+    const ws = new WebSocket("ws://" + location.host + "/ws")
     wsRef.current = ws
 
     ws.onopen = () => {
-      setIsConnected(true)
-
-      ws.send(
-        JSON.stringify({
-          type: "join",
-          data: { username },
-        }),
-      )
+      sendMessage("join", { username })
     }
 
     ws.onmessage = (event) => {
@@ -249,25 +244,22 @@ function App() {
     }
 
     ws.onclose = () => {
-      setIsConnected(false)
       wsRef.current = null
     }
 
     ws.onerror = (error) => {
       console.error("WebSocket error:", error)
     }
+  }
 
+  useEffect(() => {
     return () => {
-      console.log("cleanup")
-
       if (wsRef.current) {
-        console.log("closing ws")
-
         wsRef.current.close()
         wsRef.current = null;
       }
     }
-  }, [username])
+  }, [])
 
   const requestRef = useRef(null);
   const [progress, setProgress] = useState(null);
@@ -296,6 +288,7 @@ function App() {
   const handleServerMessage = (packet) => {
     switch (packet.type) {
       case "update_players":
+        console.log("players upd", packet.data)
         setPlayers((prev) => handlePlayerUpdate(prev, new Map(Object.entries(packet.data))));
         break
 
@@ -315,10 +308,12 @@ function App() {
     }
   }
 
-  const handleJoin = (e) => {
-    e.preventDefault()
-    if (inputUsername.trim()) {
-      setUsername(inputUsername.trim())
+  const handleJoin = (formData) => {
+    console.log(formData);
+    const username = formData.get("username").trim();
+    if (username) {
+      wsConnect(username);
+      setUsername(username);
     }
   }
 
@@ -331,7 +326,7 @@ function App() {
   }
 
   const handlePlayerGuessed = () => {
-    if (performance.now() - startTime > 1000) {
+    if (performance.now() - startTime > 500) {
       sendMessage("player_guessed")
     }
   }
@@ -345,7 +340,7 @@ function App() {
   }
 
   const formatTime = (ms) => {
-    return Math.ceil(ms / 1000)
+    return Math.max(0, ms / 1000).toFixed(1);
   }
 
   if (!username) {
@@ -353,12 +348,11 @@ function App() {
       <div className="app">
         <div className="join-container">
           <h1>Guess the Song</h1>
-          <form onSubmit={handleJoin} className="join-form">
+          <form action={handleJoin} className="join-form">
             <input
+              name="username"
               type="text"
               placeholder="Enter your username"
-              value={inputUsername}
-              onChange={(e) => setInputUsername(e.target.value)}
               className="username-input"
               maxLength={20}
             />
@@ -371,7 +365,7 @@ function App() {
     )
   }
 
-  if (!isConnected) {
+  if (players.size === 0) {
     return (
       <div className="app">
         <div className="loading-container">
@@ -384,20 +378,15 @@ function App() {
 
   return (
     <div className="app">
-      <dialog ref={settingsRef} id="settings">
-        <p>settings here</p>
-        <button id="closeSettings" onClick={() => settingsRef.current?.close()} >Close</button>
-      </dialog>
       <header className="game-header">
         <h1>Guess the Song</h1>
         <div className="player-info">
-          <span>
-            Playing as: <strong>{username}</strong>
-          </span>
-          <span className="connection-status">● Connected</span>
+          <div onClick={() => setUsername("")}>{username}</div>
+          {
+            gameState?.state == "waiting_on_round_start" &&
+            <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
+          }
         </div>
-        <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
-        {/* <button id="openSettings" onClick={() => settingsRef.current?.showModal() }>Settings</button>         */}
       </header>
 
       <div className="game-area">
@@ -416,36 +405,41 @@ function App() {
                   <img
                     src={gameState.params.last_round_answer.album_cover_url}
                     alt="Album cover"
-                    style={{ maxWidth: 'calc(100% - 10px)' }}
+                    style={{ maxWidth: '100%', alignSelf: 'center' }}
                   />
                   <div className="song-name">{gameState.params.last_round_answer.name}</div>
                   <div className="artist-name">{gameState.params.last_round_answer.artist}</div>
+                  <hr />
                   <ScoreSelector handleSubmitScore={sendSubmit} />
                 </>)
             }
             {
-              Array.from(players.entries()).map(
-                ([player, { scores, online, confirmed }]) => {
-                  const total = scores.reduce((sum, [, value]) => sum + value, 0);
-                  let last = 0.0;
-                  if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
-                    last = scores[scores.length - 1][1];
-                  }
-                  return (
-                    <div key={player} className="player-score" style={{ color: online ? "hsl(205 10% 80%)" : "hsl(205 10% 45%)" }} >
-                      {player}: {total}
-                      {last !== 0 && (
-                        <>{" "}
-                          <span style={{ color: last > 0 ? "#4db34d" : "#ff5722" }}>
-                            ({last > 0 ? `+${last}` : last})
-                          </span>
-                        </>
-                      )}
-                      {online ? confirmed ? "✔️" : "❌" : null}
-                    </div>
-                  );
-                })
+              <div className="scoreboard">
+                <div className="scoreboard-header">
+                  <div className="col name">Player</div>
+                  <div className="col total">Total</div>
+                  <div className="col last">Last</div>
+                  <div className="col ready">Ready</div>
+                </div>
+
+                <div className="scoreboard-body">
+                  {Array.from(players.entries()).map(
+                    ([player, { scores, online, confirmed }]) => {
+                      const total = scores.reduce((sum, [, value]) => sum + value, 0);
+                      let last = 0.0;
+                      if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
+                        last = scores[scores.length - 1][1];
+                      }
+
+                      const name = player;
+                      const lastChange = last;
+
+                      return <ScoreRow key={player} player={{ name, total, lastChange, online, ready: confirmed }} />
+                    })}
+                </div>
+              </div>
             }
+            <hr />
             <h2>Ready to start a new round?</h2>
             <button onClick={handleStartRound} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
               Start Round (
@@ -489,33 +483,29 @@ function App() {
 
         {gameState?.state === "waiting_on_correct_answer" && (
           <div className="game-state waiting-answer">
-            <h2>All guesses are in!</h2>
+            <h2>Any ideas?</h2>
             <div
               className="button-wrapper"
-              style={{ height: 160, position: "relative" }}
+              style={{ height: 180, position: "relative" }}
             >
               <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
             </div>
-            <div className="answer-actions">
-              <button onClick={handleShowAnswer} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
-                Show Answer (
-                {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
-                /
-                {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
-                )
-              </button>
-              <button onClick={handleRequestReplay} className="secondary-button">
-                Replay Song
-              </button>
-            </div>
+            <button onClick={handleShowAnswer} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
+              Show Answer (
+              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
+              /
+              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
+              )
+            </button>
+            <button onClick={handleRequestReplay} className="secondary-button">
+              Replay Song
+            </button>
           </div>
         )}
       </div>
     </div>
   )
 }
-
-export default App
 
 function ScoreSelector({ handleSubmitScore }) {
   const [score, setScore] = useState(0.0);
@@ -525,8 +515,8 @@ function ScoreSelector({ handleSubmitScore }) {
     handleSubmitScore(s);
   }
 
-  return <div>
-    <label htmlFor="score" style={{ marginRight: "0.5rem" }}>
+  return <div className="score-selector">
+    <label htmlFor="score" style={{ marginRight: "1ch" }}>
       Your score:
     </label>
     <input
@@ -537,12 +527,14 @@ function ScoreSelector({ handleSubmitScore }) {
       step={0.5}
       min={-10}
       max={10}
-      style={{ width: "40px" }} />
+    />
     <div>
-      <button className="score-button" type="button" style={{ color: "#ff5722" }} onClick={() => submitScore(-1)}>-1</button>
-      <button className="score-button" type="button" style={{ color: "hsl(205 10% 80%)" }} onClick={() => submitScore(0)}>0</button>
-      <button className="score-button" type="button" style={{ color: "#4db34d" }} onClick={() => submitScore(0.5)}>0.5</button>
-      <button className="score-button" type="button" style={{ color: "#4db34d" }} onClick={() => submitScore(1)}>1</button>
+      <button className="score-button" type="button" style={{ background: "hsl(15, 70%, 50%)" }} onClick={() => submitScore(-1)}>-1</button>
+      <button className="score-button" type="button" style={{ background: "hsl(205 10% 60%)" }} onClick={() => submitScore(0)}>0</button>
+      <button className="score-button" type="button" style={{ background: "hsl(120, 25%, 50%)" }} onClick={() => submitScore(0.5)}>0.5</button>
+      <button className="score-button" type="button" style={{ background: "hsl(120, 40%, 50%)" }} onClick={() => submitScore(1)}>1</button>
     </div>
   </div>;
 }
+
+export default App

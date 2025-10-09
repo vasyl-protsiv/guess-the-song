@@ -4,26 +4,12 @@
   box-sizing: border-box;
 }
 
-/* html {
-  font-size: 16px;
-} */
-
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   background: linear-gradient(135deg, hsl(250, 10%, 40%) 0%, hsl(270, 10%, 20%) 100%);
   background: hsl(240, 5%, 20%);
-  /* background: linear-gradient(135deg, #697dd5 0%, #5b4e87 100%);
-  background: linear-gradient(135deg, #4f5fa4 0%, #403564 100%);
-  background: linear-gradient(135deg, #364690 0%, #302650 100%);
-  background: linear-gradient(135deg, hsl(229, 45%, 39%) 0%, #302650 100%); */
-
-  /* background: linear-gradient(135deg, #4f5ee0 0%, #5f3b8d 100%);
-  background: linear-gradient(135deg, #3f4bd0 0%, #4a2b74 100%); */
-  /* background: linear-gradient(135deg, #2f39b0 0%, #351f52 100%); */
   min-height: 100vh;
-  /* color: #333; */
-  /* color: #d9d9d9; */
   color: hsl(205 10% 95%);
 }
 
@@ -37,7 +23,6 @@ button {
   flex-direction: column;
 }
 
-/* Join Screen */
 .join-container {
   display: flex;
   flex-direction: column;
@@ -68,9 +53,20 @@ button {
   font-size: 1.1rem;
   border: none;
   border-radius: 8px;
-  background: white;
+  background: hsl(240, 5%, 15%);
+  /* background: white; */
+  /* background: white; */
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
 }
+
+input,
+button,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
 
 .join-button {
   padding: 1rem;
@@ -89,15 +85,12 @@ button {
   background: #45a049;
 }
 
-/* Loading Screen */
 .loading-container {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  /* color: white; */
-  /* color: hsl(205 10% 95%); */
 }
 
 .spinner {
@@ -120,9 +113,7 @@ button {
   }
 }
 
-/* Game Header */
 .game-header {
-  /* background: rgba(255, 255, 255, 0.95); */
   background: hsl(240, 8%, 30%);
   padding: 1rem 2rem;
   display: flex;
@@ -133,8 +124,6 @@ button {
 
 .game-header h1 {
   font-size: 1.8rem;
-  /* color: #333; */
-  /* color: hsl(205 10% 95%); */
 }
 
 .player-info {
@@ -197,68 +186,45 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2rem;
+  padding: 1rem;
 }
 
 .game-state {
   /* background: rgba(255, 255, 255, 0.95); */
   /* background: hsl(270, 10%, 30%); */
   background: hsl(240, 8%, 30%);
-  padding: 3rem;
+  padding: 2rem 1rem;
   border-radius: 16px;
   box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
   text-align: center;
   max-width: 600px;
+  min-height: 450px;
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.0rem;
 }
 
 .game-state h2 {
-  margin-bottom: 1.5rem;
+  /* margin-bottom: 1.5rem; */
   /* color: #333; */
   font-size: 1.8rem;
 }
 
-/* .game-state p {
-  margin-bottom: 1.5rem;
-  color: #666;
-  font-size: 1.1rem;
-} */
-
 /* Progress Bar */
 .progress-container {
-  margin: 1.5rem 0;
-}
-
-.progress-bar {
-  width: 100%;
-  height: 8px;
-  background: #e0e0e0;
-  border-radius: 4px;
-  overflow: hidden;
-  margin-bottom: 0.5rem;
-}
-
-.progress-fill {
-  height: 100%;
-  background: #4caf50;
-  transition: width 0.1s ease;
-}
-
-.guess-timer .progress-fill {
-  background: #ff9800;
+  /* margin: 1.5rem 0; */
 }
 
 .time-remaining {
   font-weight: bold;
+  font-size: 1.5rem;
   /* color: #333; */
 }
 
 /* Buttons */
 .primary-button {
-  /* background: #4caf50; */
   background: hsl(0 50 50);
-  /* color: white; */
-  color: hsl(205 10% 95%);
   border: none;
   padding: 1rem 2rem;
   font-size: 1.1rem;
@@ -266,7 +232,9 @@ button {
   border-radius: 8px;
   cursor: pointer;
   transition: background 0.3s;
-  margin: 0.5rem;
+  margin: 0 1rem;
+  width: 230px;
+  align-self: center;
 }
 
 .primary-button:hover {
@@ -276,10 +244,7 @@ button {
 }
 
 .secondary-button {
-  /* background: #2196f3; */
   background: hsl(120 40 50);
-  /* background: oklch(68.349% 0.16993 143.457); */
-  /* color: white; */
   border: none;
   padding: 1rem 2rem;
   font-size: 1.1rem;
@@ -287,7 +252,9 @@ button {
   border-radius: 8px;
   cursor: pointer;
   transition: background 0.3s;
-  margin: 0.5rem;
+  margin: 0 1rem;
+  width: 230px;
+  align-self: center;
 }
 
 .secondary-button:hover {
@@ -334,7 +301,7 @@ button {
   flex-wrap: wrap;
   justify-content: center;
   gap: 1rem;
-  margin-top: 1rem;
+  /* margin-top: 1rem; */
 }
 
 .inside-radial-progress-bar {
@@ -368,14 +335,18 @@ button {
   filter: brightness(98%);
 }
 
+.score-selector {
+  font-size: 1.25rem;
+  /* display: flex; */
+  /* flex-direction: column; */
+}
 
 .score-button {
-  background: hsl(240, 8%, 50%);
   width: 50px;
   height: 50px;
   margin: 5px;
-  border: 2px solid;
-  font-size: 1.1rem;
+  border: none;
+  font-size: 1.25rem;
   font-weight: bold;
   border-radius: 8px;
   cursor: pointer;
@@ -387,7 +358,7 @@ button {
 }
 
 .artist-name {
-  margin-bottom: 1.5rem;
+  /* margin-bottom: 1.5rem; */
   font-size: 1.6rem;
   font-weight: bold;
   color: hsl(205 15% 80%)
@@ -395,7 +366,7 @@ button {
 
 dialog {
   border: none;
-  padding: 0;
+  padding: 1.5rem;
 
   width: 90%;
   max-width: 420px;
@@ -414,9 +385,6 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.5);
 }
 
-dialog>* {
-  padding: 1.5rem;
-}
 
 dialog button {
   background: #0066cc;
@@ -428,4 +396,119 @@ dialog button {
 
 dialog button:hover {
   filter: brightness(95%);
+}
+
+
+/* Header row */
+.game-state.waiting-start .scoreboard-header {
+  display: grid;
+  grid-template-columns: 1fr 50px 50px 55px;
+  gap: 12px;
+  /* padding: 10px 14px; */
+  padding: 8px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+/* Player rows */
+.game-state.waiting-start .score-row {
+  display: grid;
+  grid-template-columns: 1fr 50px 50px 55px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  transition: background 200ms ease, transform 140ms ease;
+  border-radius: 8px;
+}
+
+.game-state.waiting-start .col {
+  font-weight: 700;
+}
+
+/* last-change states */
+.game-state.waiting-start .last-up {
+  color: hsl(120, 50%, 55%);
+  /* teal-green for positive */
+  /* text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4); */
+}
+
+.game-state.waiting-start .last-down {
+  color: hsl(15, 80%, 55%);
+  /* soft red/pink for negative */
+  /* text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); */
+}
+
+.game-state.waiting-start .last-zero {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+
+.game-state.waiting-start .scoreboard {
+  /* width: 100%; */
+  /* max-width: 520px; */
+  /* margin: 0 auto; */
+  /* background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)); */
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 8px;
+  /* color: hsl(205 10% 95%); */
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+  /* backdrop-filter: blur(6px); */
+  background: hsl(240 10 40);
+  max-width: 485px;
+  margin: 0 auto;
+  margin-bottom: 30px;
+  margin-top: 10px;
+}
+
+#settings input {
+  margin-bottom: 0.25rem;
+  background: hsl(240 10 20);
+  color: inherit;
+  /* font-size: 1rem; */
+}
+
+input {
+  background: hsl(240, 5%, 15%);
+  border-radius: 4px;
+  border: none;
+  padding: 0.25rem;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  margin: 0;
+}
+
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+#score {
+  width: 45px;
+  text-align: center;
+  margin-bottom: 0.75rem;
+}
+
+hr {
+  display: block;
+  height: 1px;
+  border: 0;
+  border-top: 1px solid #ccc;
+  margin: 1em 0;
+  padding: 0;
+}
+
+.settings-title {
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
 }
