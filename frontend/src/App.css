@@ -34,8 +34,6 @@ button {
 
 .join-container h1 {
   font-size: 3rem;
-  /* color: white; */
-  /* color: hsl(205 10% 95%); */
   margin-bottom: 2rem;
   text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
 }
@@ -54,8 +52,6 @@ button {
   border: none;
   border-radius: 8px;
   background: hsl(240, 5%, 15%);
-  /* background: white; */
-  /* background: white; */
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
 }
 
@@ -72,8 +68,6 @@ select {
   padding: 1rem;
   font-size: 1.1rem;
   font-weight: bold;
-  /* color: white; */
-  /* color: hsl(205 10% 95%); */
   background: #4caf50;
   border: none;
   border-radius: 8px;
@@ -132,55 +126,6 @@ select {
   align-items: center;
 }
 
-.connection-status {
-  /* color: #4caf50; */
-  color: #69d56d;
-  font-weight: bold;
-}
-
-/* Players Section */
-.players-section {
-  /* background: rgba(255, 255, 255, 0.9); */
-  background: hsl(240, 8%, 30%);
-  margin: 1rem 2rem;
-  padding: 1rem;
-  border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-}
-
-.players-section h3 {
-  margin-bottom: 0.5rem;
-  font-size: 0.1rem;
-  /* color: #333; */
-}
-
-.players-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.player-item {
-  background: #f0f0f0;
-  /* background: hsl(240, 8%, 30%); */
-  padding: 0.5rem 1rem;
-  border-radius: 20px;
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.player-name {
-  font-weight: bold;
-}
-
-.player-score {
-  /* color: #666; */
-  color: hsl(205 10% 80%);
-  font-size: 1.4rem;
-}
-
-/* Game Area */
 .game-area {
   flex: 1;
   display: flex;
@@ -190,8 +135,6 @@ select {
 }
 
 .game-state {
-  /* background: rgba(255, 255, 255, 0.95); */
-  /* background: hsl(270, 10%, 30%); */
   background: hsl(240, 8%, 30%);
   padding: 2rem 1rem;
   border-radius: 16px;
@@ -206,23 +149,14 @@ select {
 }
 
 .game-state h2 {
-  /* margin-bottom: 1.5rem; */
-  /* color: #333; */
   font-size: 1.8rem;
-}
-
-/* Progress Bar */
-.progress-container {
-  /* margin: 1.5rem 0; */
 }
 
 .time-remaining {
   font-weight: bold;
   font-size: 1.5rem;
-  /* color: #333; */
 }
 
-/* Buttons */
 .primary-button {
   background: hsl(0 50 50);
   border: none;
@@ -238,8 +172,6 @@ select {
 }
 
 .primary-button:hover {
-  /* background: #45a049; */
-  /* background: hsl(0 65 45); */
   filter: brightness(98%);
 }
 
@@ -258,50 +190,7 @@ select {
 }
 
 .secondary-button:hover {
-  /* background: #1976d2; */
-  /* background: hsl(120 55 45); */
-  /* background: hsl(120, 70%, 40%); */
   filter: brightness(98%);
-}
-
-.buzz-button {
-  background: #ff5722;
-  /* color: white; */
-  border: none;
-  padding: 1.5rem 3rem;
-  font-size: 1.3rem;
-  font-weight: bold;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.3s;
-  margin: 0.5rem;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-}
-
-.buzz-button:hover {
-  background: #e64a19;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.3);
-}
-
-.buzz-button.secondary {
-  background: #ff9800;
-  padding: 1rem 2rem;
-  font-size: 1.1rem;
-}
-
-.buzz-button.secondary:hover {
-  background: #f57c00;
-}
-
-/* Actions */
-.guess-actions,
-.answer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1rem;
-  /* margin-top: 1rem; */
 }
 
 .inside-radial-progress-bar {
@@ -337,8 +226,6 @@ select {
 
 .score-selector {
   font-size: 1.25rem;
-  /* display: flex; */
-  /* flex-direction: column; */
 }
 
 .score-button {
@@ -358,7 +245,6 @@ select {
 }
 
 .artist-name {
-  /* margin-bottom: 1.5rem; */
   font-size: 1.6rem;
   font-weight: bold;
   color: hsl(205 15% 80%)
@@ -385,7 +271,6 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.5);
 }
 
-
 dialog button {
   background: #0066cc;
   border: none;
@@ -399,12 +284,10 @@ dialog button:hover {
 }
 
 
-/* Header row */
-.game-state.waiting-start .scoreboard-header {
+.scoreboard-header {
   display: grid;
   grid-template-columns: 1fr 50px 50px 55px;
   gap: 12px;
-  /* padding: 10px 14px; */
   padding: 8px;
   font-size: 0.95rem;
   text-transform: uppercase;
@@ -414,8 +297,7 @@ dialog button:hover {
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
 }
 
-/* Player rows */
-.game-state.waiting-start .score-row {
+.score-row {
   display: grid;
   grid-template-columns: 1fr 50px 50px 55px;
   gap: 12px;
@@ -425,39 +307,27 @@ dialog button:hover {
   border-radius: 8px;
 }
 
-.game-state.waiting-start .col {
+.col {
   font-weight: 700;
 }
 
-/* last-change states */
-.game-state.waiting-start .last-up {
+.last-up {
   color: hsl(120, 50%, 55%);
-  /* teal-green for positive */
-  /* text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4); */
 }
 
-.game-state.waiting-start .last-down {
+.last-down {
   color: hsl(15, 80%, 55%);
-  /* soft red/pink for negative */
-  /* text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); */
 }
 
-.game-state.waiting-start .last-zero {
+.last-zero {
   color: rgba(255, 255, 255, 0.6);
 }
 
-
-.game-state.waiting-start .scoreboard {
-  /* width: 100%; */
-  /* max-width: 520px; */
-  /* margin: 0 auto; */
-  /* background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)); */
+.scoreboard {
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 10px;
   padding: 8px;
-  /* color: hsl(205 10% 95%); */
   box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
-  /* backdrop-filter: blur(6px); */
   background: hsl(240 10 40);
   max-width: 485px;
   margin: 0 auto;
@@ -469,7 +339,7 @@ dialog button:hover {
   margin-bottom: 0.25rem;
   background: hsl(240 10 20);
   color: inherit;
-  /* font-size: 1rem; */
+  width: 100%;
 }
 
 input {
@@ -477,6 +347,7 @@ input {
   border-radius: 4px;
   border: none;
   padding: 0.25rem;
+  /* width: 15px; */
 }
 
 input[type="number"] {

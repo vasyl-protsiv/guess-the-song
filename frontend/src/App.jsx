@@ -2,18 +2,18 @@ import { useState, useEffect, useRef } from "react"
 import "./App.css"
 
 function ScoreRow({ player }) {
-  const { name, total, lastChange, online, ready } = player;
+  const { name, total, last, online, confirmed } = player;
   const formattedLast =
-    lastChange === 0 || lastChange == null
+    last === 0
       ? "—"
-      : `${lastChange > 0 ? "+" : ""}${lastChange}`;
+      : `${last > 0 ? "+" : ""}${last}`;
   const lastClass =
-    lastChange == null || lastChange === 0
+    last === 0
       ? "last-zero"
-      : lastChange > 0
+      : last > 0
         ? "last-up"
         : "last-down";
-  const status = online ? ready ? "✔" : "" : "⚠︎";
+  const status = !online ? "⚠︎" : confirmed ? "✔" : "";
 
   return (
     <div className="score-row">
@@ -23,6 +23,36 @@ function ScoreRow({ player }) {
       <div className="col ready">{status}</div>
     </div>
   );
+}
+
+function ScoreSelector({ handleSubmitScore }) {
+  const [score, setScore] = useState(0.0);
+
+  const submitScore = (s) => {
+    setScore(s);
+    handleSubmitScore(s);
+  }
+
+  return <div className="score-selector">
+    <label htmlFor="score" style={{ marginRight: "1ch" }}>
+      Your score:
+    </label>
+    <input
+      id="score"
+      type="number"
+      value={score}
+      onChange={(e) => submitScore(Number(e.target.value))}
+      step={0.5}
+      min={-10}
+      max={10}
+    />
+    <div>
+      <button className="score-button" type="button" style={{ background: "hsl(15, 70%, 50%)" }} onClick={() => submitScore(-1)}>-1</button>
+      <button className="score-button" type="button" style={{ background: "hsl(205 10% 60%)" }} onClick={() => submitScore(0)}>0</button>
+      <button className="score-button" type="button" style={{ background: "hsl(120, 25%, 50%)" }} onClick={() => submitScore(0.5)}>0.5</button>
+      <button className="score-button" type="button" style={{ background: "hsl(120, 40%, 50%)" }} onClick={() => submitScore(1)}>1</button>
+    </div>
+  </div>;
 }
 
 function RadialProgressBar({ progress, children }) {
@@ -134,11 +164,15 @@ function SettingsDialog({ settings, onSubmit }) {
   const [playlist, setPlaylist] = useState('');
   const [listeningDuration, setListeningDuration] = useState(0);
   const [guessingDuration, setGuessingDuration] = useState(0);
+  const [speed, setSpeed] = useState(1.0);
+  const [reverse, setReverse] = useState(false);
 
   useEffect(() => {
-    setPlaylist(settings.playlist_url ?? '');
-    setListeningDuration((settings.listening_duration_ms ?? 0) / 1000)
-    setGuessingDuration((settings.guessing_duration_ms ?? 0) / 1000);
+    setPlaylist(settings.playlist_url);
+    setListeningDuration(settings.listening_duration_ms / 1000)
+    setGuessingDuration(settings.guessing_duration_ms / 1000);
+    setSpeed(settings.speed);
+    setReverse(settings.reverse);
   }, [settings]);
 
   const open = () => dialogRef.current?.showModal();
@@ -146,7 +180,13 @@ function SettingsDialog({ settings, onSubmit }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSubmit({ playlist_url: playlist, listening_duration_ms: listeningDuration * 1000, guessing_duration_ms: guessingDuration * 1000 });
+    onSubmit({
+      playlist_url: playlist,
+      listening_duration_ms: listeningDuration * 1000,
+      guessing_duration_ms: guessingDuration * 1000,
+      speed,
+      reverse
+    });
   };
 
   return (
@@ -170,10 +210,9 @@ function SettingsDialog({ settings, onSubmit }) {
             value={playlist}
             onChange={e => setPlaylist(e.target.value)}
             required
-            style={{ width: '100%' }}
           />
           <label htmlFor="listening_duration">
-            Listening duration (Seconds)
+            Listening duration (seconds)
           </label>
           <input
             type="number"
@@ -183,10 +222,9 @@ function SettingsDialog({ settings, onSubmit }) {
             value={listeningDuration}
             onChange={e => setListeningDuration(Number(e.target.value))}
             required
-            style={{ width: '100%' }}
           />
           <label htmlFor="guessing_duration">
-            Guessing duration (Seconds)
+            Guessing duration (seconds)
           </label>
           <input
             type="number"
@@ -196,8 +234,37 @@ function SettingsDialog({ settings, onSubmit }) {
             value={guessingDuration}
             onChange={e => setGuessingDuration(Number(e.target.value))}
             required
-            style={{ width: '100%' }}
           />
+          <label htmlFor="speed">
+            Playback speed
+          </label>
+          <input
+            type="number"
+            id="speed"
+            name="speed"
+            placeholder="10"
+            min={0.2}
+            max={10}
+            step={0.1}
+            value={speed}
+            onChange={e => setSpeed(Number(e.target.value))}
+            required
+          />
+          {/* <div style={{ display: "flex" }}> */}
+          <div>
+            <input
+              type="checkbox"
+              id="reverse"
+              name="reverse"
+              checked={reverse}
+              onChange={e => setReverse(e.target.checked)}
+              style={{ width: 15, marginRight: 3 }}
+            />
+            <label htmlFor="reverse">
+              Playback reversed
+            </label>
+          </div>
+
           <div style={{ marginTop: '1rem' }}>
             <button type="submit">Save</button>
             <button type="button" onClick={close} style={{ marginLeft: '0.5rem' }}>
@@ -210,27 +277,15 @@ function SettingsDialog({ settings, onSubmit }) {
   );
 }
 
-
-function App() {
+function Game({ username, onLogout }) {
   const [gameState, setGameState] = useState(null)
-  const [username, setUsername] = useState("")
   const [players, setPlayers] = useState(new Map())
   const [startTime, setStartTime] = useState(null)
-  const [settings, setSettings] = useState(false)
-
-  console.log(players);
+  const [settings, setSettings] = useState(null)
 
   const wsRef = useRef(null)
 
-  const sendSubmit = (score) => {
-    sendMessage("submit_score", { score })
-  }
-
-  const wsConnect = (username) => {
-    if (wsRef.current !== null && wsRef.current.readyState <= WebSocket.OPEN) {
-      return;
-    }
-
+  useEffect(() => {
     const ws = new WebSocket("ws://" + location.host + "/ws")
     wsRef.current = ws
 
@@ -250,16 +305,15 @@ function App() {
     ws.onerror = (error) => {
       console.error("WebSocket error:", error)
     }
-  }
 
-  useEffect(() => {
     return () => {
-      if (wsRef.current) {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        console.log("close", wsRef.current.readyState)
         wsRef.current.close()
         wsRef.current = null;
       }
     }
-  }, [])
+  }, [username])
 
   const requestRef = useRef(null);
   const [progress, setProgress] = useState(null);
@@ -288,7 +342,6 @@ function App() {
   const handleServerMessage = (packet) => {
     switch (packet.type) {
       case "update_players":
-        console.log("players upd", packet.data)
         setPlayers((prev) => handlePlayerUpdate(prev, new Map(Object.entries(packet.data))));
         break
 
@@ -308,19 +361,6 @@ function App() {
     }
   }
 
-  const handleJoin = (formData) => {
-    console.log(formData);
-    const username = formData.get("username").trim();
-    if (username) {
-      wsConnect(username);
-      setUsername(username);
-    }
-  }
-
-  const handleStartRound = () => {
-    sendMessage("start_round")
-  }
-
   const handleBuzz = () => {
     sendMessage("buzz")
   }
@@ -331,16 +371,149 @@ function App() {
     }
   }
 
-  const handleShowAnswer = () => {
-    sendMessage("show_answer")
-  }
-
-  const handleRequestReplay = () => {
-    sendMessage("request_replay")
-  }
-
   const formatTime = (ms) => {
     return Math.max(0, ms / 1000).toFixed(1);
+  }
+
+  if (players.size === 0 || gameState === null || settings === null) {
+    return (
+      <div className="app">
+        <div className="loading-container">
+          <h2>Connecting to game...</h2>
+          <div className="spinner"></div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="app">
+      <header className="game-header">
+        <h1>Guess the Song</h1>
+        <div className="player-info">
+          <div onClick={onLogout}>{username}</div>
+          {
+            gameState.state == "waiting_on_round_start" &&
+            <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
+          }
+        </div>
+      </header>
+
+      <div className="game-area">
+        {gameState.state === "waiting_on_round_start" && (
+          <div className="game-state waiting-start">
+            {
+              gameState.params.last_round_answer && (
+                <>
+                  <h2>This was</h2>
+                  <img
+                    src={gameState.params.last_round_answer.album_cover_url}
+                    alt="Album cover"
+                    style={{ maxWidth: '100%', alignSelf: 'center' }}
+                  />
+                  <div className="song-name">{gameState.params.last_round_answer.name}</div>
+                  <div className="artist-name">{gameState.params.last_round_answer.artist}</div>
+                  <hr />
+                  <ScoreSelector handleSubmitScore={(score) => sendMessage("submit_score", { score })} />
+                </>)
+            }
+            <div className="scoreboard">
+              <div className="scoreboard-header">
+                <div className="col name">Player</div>
+                <div className="col total">Total</div>
+                <div className="col last">Last</div>
+                <div className="col ready">Ready</div>
+              </div>
+
+              <div className="scoreboard-body">
+                {Array.from(players.entries()).map(
+                  ([name, { scores, online, confirmed }]) => {
+                    const total = scores.reduce((sum, [, value]) => sum + value, 0);
+                    let last = 0.0;
+                    if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
+                      last = scores[scores.length - 1][1];
+                    }
+                    return <ScoreRow key={name} player={{ name, total, last, online, confirmed }} />
+                  })}
+              </div>
+            </div>
+            <hr />
+            <h2>Ready to start a new round?</h2>
+            <button onClick={() => sendMessage("start_round")} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
+              Start Round (
+              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
+              /
+              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
+              )
+            </button>
+          </div>
+        )}
+
+        {gameState.state === "listening" && (
+          <div className="game-state listening">
+            <h2>Listen to the song...</h2>
+            <RadialProgressBar progress={progress}>
+              <button className="inside-radial-progress-bar" onClick={handleBuzz} onTouchStart={handleBuzz}>Buzz</button>
+            </RadialProgressBar>
+            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to listen</span>
+          </div>
+        )}
+
+        {gameState.state === "guessing" && (
+          <div className="game-state guessing">
+            <h2>
+              {gameState.params.player === username
+                ? "Your turn to guess!"
+                : `${gameState.params.player} is guessing...`}
+            </h2>
+            {
+              gameState.params.player === username ?
+                <RadialProgressBar progress={progress}>
+                  <button onClick={handlePlayerGuessed} className="inside-radial-progress-bar" style={{ background: "hsla(56, 50%, 50%, 1.00)" }}>Done</button>
+                </RadialProgressBar> :
+                <RadialProgressBar progress={progress}>
+                  <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar" style={{ background: "hsla(9, 50%, 50%, 1.00)" }}>Buzz</button>
+                </RadialProgressBar>
+            }
+            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to guess</span>
+          </div>
+        )}
+
+        {gameState.state === "waiting_on_correct_answer" && (
+          <div className="game-state waiting-answer">
+            <h2>Any ideas?</h2>
+            <div
+              className="button-wrapper"
+              style={{ height: 180, position: "relative" }}
+            >
+              <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
+            </div>
+            <button onClick={() => sendMessage("show_answer")} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
+              Show Answer (
+              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
+              /
+              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
+              )
+            </button>
+            <button onClick={() => sendMessage("request_replay")} className="secondary-button">
+              Replay Song
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function App() {
+  const [username, setUsername] = useState(null)
+
+  const handleJoin = (formData) => {
+    console.log(formData);
+    const username = formData.get("username").trim();
+    if (username) {
+      setUsername(username);
+    }
   }
 
   if (!username) {
@@ -365,176 +538,7 @@ function App() {
     )
   }
 
-  if (players.size === 0) {
-    return (
-      <div className="app">
-        <div className="loading-container">
-          <h2>Connecting to game...</h2>
-          <div className="spinner"></div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="app">
-      <header className="game-header">
-        <h1>Guess the Song</h1>
-        <div className="player-info">
-          <div onClick={() => setUsername("")}>{username}</div>
-          {
-            gameState?.state == "waiting_on_round_start" &&
-            <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
-          }
-        </div>
-      </header>
-
-      <div className="game-area">
-        {!gameState && (
-          <div className="waiting-state">
-            <h2>Waiting for game state...</h2>
-          </div>
-        )}
-
-        {gameState?.state === "waiting_on_round_start" && (
-          <div className="game-state waiting-start">
-            {
-              gameState.params.last_round_answer && (
-                <>
-                  <h2>This was</h2>
-                  <img
-                    src={gameState.params.last_round_answer.album_cover_url}
-                    alt="Album cover"
-                    style={{ maxWidth: '100%', alignSelf: 'center' }}
-                  />
-                  <div className="song-name">{gameState.params.last_round_answer.name}</div>
-                  <div className="artist-name">{gameState.params.last_round_answer.artist}</div>
-                  <hr />
-                  <ScoreSelector handleSubmitScore={sendSubmit} />
-                </>)
-            }
-            {
-              <div className="scoreboard">
-                <div className="scoreboard-header">
-                  <div className="col name">Player</div>
-                  <div className="col total">Total</div>
-                  <div className="col last">Last</div>
-                  <div className="col ready">Ready</div>
-                </div>
-
-                <div className="scoreboard-body">
-                  {Array.from(players.entries()).map(
-                    ([player, { scores, online, confirmed }]) => {
-                      const total = scores.reduce((sum, [, value]) => sum + value, 0);
-                      let last = 0.0;
-                      if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
-                        last = scores[scores.length - 1][1];
-                      }
-
-                      const name = player;
-                      const lastChange = last;
-
-                      return <ScoreRow key={player} player={{ name, total, lastChange, online, ready: confirmed }} />
-                    })}
-                </div>
-              </div>
-            }
-            <hr />
-            <h2>Ready to start a new round?</h2>
-            <button onClick={handleStartRound} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
-              Start Round (
-              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
-              /
-              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
-              )
-            </button>
-          </div>
-        )}
-
-        {gameState?.state === "listening" && (
-          <div className="game-state listening">
-            <h2>Listen to the song...</h2>
-            <RadialProgressBar progress={progress}>
-              <button className="inside-radial-progress-bar" onClick={handleBuzz} onTouchStart={handleBuzz}>Buzz</button>
-            </RadialProgressBar>
-            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to listen</span>
-          </div>
-        )}
-
-        {gameState?.state === "guessing" && (
-          <div className="game-state guessing">
-            <h2>
-              {gameState.params.player === username
-                ? "Your turn to guess!"
-                : `${gameState.params.player} is guessing...`}
-            </h2>
-            {
-              gameState.params.player === username ?
-                <RadialProgressBar progress={progress}>
-                  <button onClick={handlePlayerGuessed} className="inside-radial-progress-bar" style={{ background: "hsla(56, 50%, 50%, 1.00)" }}>Done</button>
-                </RadialProgressBar> :
-                <RadialProgressBar progress={progress}>
-                  <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar" style={{ background: "hsla(9, 50%, 50%, 1.00)" }}>Buzz</button>
-                </RadialProgressBar>
-            }
-            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to guess</span>
-          </div>
-        )}
-
-        {gameState?.state === "waiting_on_correct_answer" && (
-          <div className="game-state waiting-answer">
-            <h2>Any ideas?</h2>
-            <div
-              className="button-wrapper"
-              style={{ height: 180, position: "relative" }}
-            >
-              <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
-            </div>
-            <button onClick={handleShowAnswer} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
-              Show Answer (
-              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
-              /
-              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
-              )
-            </button>
-            <button onClick={handleRequestReplay} className="secondary-button">
-              Replay Song
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function ScoreSelector({ handleSubmitScore }) {
-  const [score, setScore] = useState(0.0);
-
-  const submitScore = (s) => {
-    setScore(s);
-    handleSubmitScore(s);
-  }
-
-  return <div className="score-selector">
-    <label htmlFor="score" style={{ marginRight: "1ch" }}>
-      Your score:
-    </label>
-    <input
-      id="score"
-      type="number"
-      value={score}
-      onChange={(e) => submitScore(Number(e.target.value))}
-      step={0.5}
-      min={-10}
-      max={10}
-    />
-    <div>
-      <button className="score-button" type="button" style={{ background: "hsl(15, 70%, 50%)" }} onClick={() => submitScore(-1)}>-1</button>
-      <button className="score-button" type="button" style={{ background: "hsl(205 10% 60%)" }} onClick={() => submitScore(0)}>0</button>
-      <button className="score-button" type="button" style={{ background: "hsl(120, 25%, 50%)" }} onClick={() => submitScore(0.5)}>0.5</button>
-      <button className="score-button" type="button" style={{ background: "hsl(120, 40%, 50%)" }} onClick={() => submitScore(1)}>1</button>
-    </div>
-  </div>;
+  return <Game username={username} onLogout={() => setUsername(null)} />
 }
 
 export default App

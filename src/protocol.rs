@@ -32,6 +32,8 @@ pub struct GameSettings {
     pub playlist_url: String,
     pub listening_duration_ms: i64,
     pub guessing_duration_ms: i64,
+    pub speed: f32,
+    pub reverse: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
