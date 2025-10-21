@@ -1,18 +1,11 @@
-import { useState, useEffect, useRef } from "react"
-import "./App.css"
+import { useState, useEffect, useRef } from "react";
+import "./App.css";
 
 function ScoreRow({ player }) {
   const { name, total, last, online, confirmed } = player;
-  const formattedLast =
-    last === 0
-      ? "—"
-      : `${last > 0 ? "+" : ""}${last}`;
+  const formattedLast = last === 0 ? "—" : `${last > 0 ? "+" : ""}${last}`;
   const lastClass =
-    last === 0
-      ? "last-zero"
-      : last > 0
-        ? "last-up"
-        : "last-down";
+    last === 0 ? "last-zero" : last > 0 ? "last-up" : "last-down";
   const status = !online ? "⚠︎" : confirmed ? "✔" : "";
 
   return (
@@ -31,36 +24,91 @@ function ScoreSelector({ handleSubmitScore }) {
   const submitScore = (s) => {
     setScore(s);
     handleSubmitScore(s);
-  }
+  };
 
-  return <div className="score-selector">
-    <label htmlFor="score" style={{ marginRight: "1ch" }}>
-      Your score:
-    </label>
-    <input
-      id="score"
-      type="number"
-      value={score}
-      onChange={(e) => submitScore(Number(e.target.value))}
-      step={0.5}
-      min={-10}
-      max={10}
-    />
-    <div>
-      <button className="score-button" type="button" style={{ background: "hsl(15, 70%, 50%)" }} onClick={() => submitScore(-1)}>-1</button>
-      <button className="score-button" type="button" style={{ background: "hsl(205 10% 60%)" }} onClick={() => submitScore(0)}>0</button>
-      <button className="score-button" type="button" style={{ background: "hsl(120, 25%, 50%)" }} onClick={() => submitScore(0.5)}>0.5</button>
-      <button className="score-button" type="button" style={{ background: "hsl(120, 40%, 50%)" }} onClick={() => submitScore(1)}>1</button>
+  return (
+    <div className="score-selector">
+      <label htmlFor="score" style={{ marginRight: "1ch" }}>
+        Your score:
+      </label>
+      <input
+        id="score"
+        type="number"
+        value={score}
+        onChange={(e) => submitScore(Number(e.target.value))}
+        step={0.5}
+        min={-10}
+        max={10}
+      />
+      <div>
+        <button
+          className="score-button"
+          type="button"
+          style={{ background: "hsl(15, 70%, 50%)" }}
+          onClick={() => submitScore(-1)}
+        >
+          -1
+        </button>
+        <button
+          className="score-button"
+          type="button"
+          style={{ background: "hsl(205 10% 60%)" }}
+          onClick={() => submitScore(0)}
+        >
+          0
+        </button>
+        <button
+          className="score-button"
+          type="button"
+          style={{ background: "hsl(120, 25%, 50%)" }}
+          onClick={() => submitScore(0.5)}
+        >
+          0.5
+        </button>
+        <button
+          className="score-button"
+          type="button"
+          style={{ background: "hsl(120, 40%, 50%)" }}
+          onClick={() => submitScore(1)}
+        >
+          1
+        </button>
+      </div>
     </div>
-  </div>;
+  );
 }
 
-function RadialProgressBar({ progress, children }) {
+function RadialProgressBar({ startTime, totalDuration, children }) {
+  const [progress, setProgress] = useState(
+    (performance.now() - startTime) / totalDuration,
+  );
+  const requestRef = useRef(null);
+
   const size = 180;
   const strokeThickness = 8;
   const radius = (size - strokeThickness) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashoffset = circumference * (1 - progress);
+
+  useEffect(() => {
+    function step(timestamp) {
+      if (startTime === null) {
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+      const diff = timestamp - startTime;
+      if (diff >= totalDuration) {
+        setProgress(1.0);
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+      setProgress((performance.now() - startTime) / totalDuration);
+      requestRef.current = requestAnimationFrame(step);
+    }
+
+    requestRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [startTime, totalDuration, progress]);
 
   return (
     <div
@@ -103,9 +151,45 @@ function RadialProgressBar({ progress, children }) {
   );
 }
 
+function RemainingTime({ startTime, totalDuration }) {
+  const [timeRemaining, setTimeRemaining] = useState(
+    totalDuration + startTime - performance.now(),
+  );
+
+  const formatTime = (ms) => {
+    return Math.max(0, ms / 1000).toFixed(1);
+  };
+
+  const requestRef = useRef(null);
+
+  useEffect(() => {
+    function step(timestamp) {
+      if (startTime === null) {
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+      const diff = timestamp - startTime;
+      if (diff >= totalDuration) {
+        setTimeRemaining(0.0);
+        cancelAnimationFrame(requestRef.current);
+        return;
+      }
+
+      setTimeRemaining(totalDuration + startTime - performance.now());
+      requestRef.current = requestAnimationFrame(step);
+    }
+
+    requestRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [startTime, totalDuration]);
+
+  return <span className="time-remaining">{formatTime(timeRemaining)}</span>;
+}
+
 function mergeScores(a, b) {
   const result = [];
-  let i = 0, j = 0;
+  let i = 0,
+    j = 0;
 
   while (i < a.length && j < b.length) {
     const roundA = a[i][0];
@@ -144,7 +228,11 @@ function handlePlayerUpdate(players, updates) {
     } else if (update === undefined) {
       value = player;
     } else {
-      value = { ...player, ...update, scores: mergeScores(player.scores, update.scores || []) };
+      value = {
+        ...player,
+        ...update,
+        scores: mergeScores(player.scores, update.scores || []),
+      };
     }
     const total = value.scores.reduce((s, [, v]) => s + v, 0);
     entries.push({ name, value, total });
@@ -161,15 +249,15 @@ function handlePlayerUpdate(players, updates) {
 
 function SettingsDialog({ settings, onSubmit }) {
   const dialogRef = useRef(null);
-  const [playlist, setPlaylist] = useState('');
-  const [listeningDuration, setListeningDuration] = useState(0);
-  const [guessingDuration, setGuessingDuration] = useState(0);
-  const [speed, setSpeed] = useState(1.0);
+  const [playlist, setPlaylist] = useState("");
+  const [listeningDuration, setListeningDuration] = useState("");
+  const [guessingDuration, setGuessingDuration] = useState("");
+  const [speed, setSpeed] = useState("");
   const [reverse, setReverse] = useState(false);
 
   useEffect(() => {
     setPlaylist(settings.playlist_url);
-    setListeningDuration(settings.listening_duration_ms / 1000)
+    setListeningDuration(settings.listening_duration_ms / 1000);
     setGuessingDuration(settings.guessing_duration_ms / 1000);
     setSpeed(settings.speed);
     setReverse(settings.reverse);
@@ -185,9 +273,11 @@ function SettingsDialog({ settings, onSubmit }) {
       listening_duration_ms: listeningDuration * 1000,
       guessing_duration_ms: guessingDuration * 1000,
       speed,
-      reverse
+      reverse,
     });
   };
+
+  const parseNumber = (s) => (s === "" ? "" : Number(s));
 
   return (
     <>
@@ -199,16 +289,14 @@ function SettingsDialog({ settings, onSubmit }) {
         <div className="settings-title">Settings</div>
 
         <form onSubmit={handleSubmit}>
-          <label htmlFor="playlist">
-            Spotify playlist URI
-          </label>
+          <label htmlFor="playlist">Spotify playlist URI</label>
           <input
             type="text"
             id="playlist"
             name="playlist"
             placeholder="spotify:playlist:37i9dQZF1DX1rVvRgjX59F"
             value={playlist}
-            onChange={e => setPlaylist(e.target.value)}
+            onChange={(e) => setPlaylist(e.target.value)}
             required
           />
           <label htmlFor="listening_duration">
@@ -220,54 +308,48 @@ function SettingsDialog({ settings, onSubmit }) {
             name="listening_duration"
             placeholder="10"
             value={listeningDuration}
-            onChange={e => setListeningDuration(Number(e.target.value))}
+            onChange={(e) => setListeningDuration(parseNumber(e.target.value))}
             required
           />
-          <label htmlFor="guessing_duration">
-            Guessing duration (seconds)
-          </label>
+          <label htmlFor="guessing_duration">Guessing duration (seconds)</label>
           <input
             type="number"
             id="guessing_duration"
             name="guessing_duration"
             placeholder="10"
             value={guessingDuration}
-            onChange={e => setGuessingDuration(Number(e.target.value))}
+            onChange={(e) => setGuessingDuration(parseNumber(e.target.value))}
             required
           />
-          <label htmlFor="speed">
-            Playback speed
-          </label>
+          <label htmlFor="speed">Playback speed</label>
           <input
             type="number"
             id="speed"
             name="speed"
-            placeholder="10"
+            placeholder="1"
             min={0.2}
             max={10}
             step={0.1}
             value={speed}
-            onChange={e => setSpeed(Number(e.target.value))}
+            onChange={(e) => setSpeed(parseNumber(e.target.value))}
             required
           />
-          {/* <div style={{ display: "flex" }}> */}
-          <div>
-            <input
-              type="checkbox"
-              id="reverse"
-              name="reverse"
-              checked={reverse}
-              onChange={e => setReverse(e.target.checked)}
-              style={{ width: 15, marginRight: 3 }}
-            />
-            <label htmlFor="reverse">
-              Playback reversed
-            </label>
-          </div>
-
-          <div style={{ marginTop: '1rem' }}>
+          <input
+            type="checkbox"
+            id="reverse"
+            name="reverse"
+            checked={reverse}
+            onChange={(e) => setReverse(e.target.checked)}
+            style={{ width: 15, marginRight: 3 }}
+          />
+          <label htmlFor="reverse">Playback reversed</label>
+          <div style={{ marginTop: "1rem" }}>
             <button type="submit">Save</button>
-            <button type="button" onClick={close} style={{ marginLeft: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={close}
+              style={{ marginLeft: "0.5rem" }}
+            >
               Cancel
             </button>
           </div>
@@ -278,102 +360,83 @@ function SettingsDialog({ settings, onSubmit }) {
 }
 
 function Game({ username, onLogout }) {
-  const [gameState, setGameState] = useState(null)
-  const [players, setPlayers] = useState(new Map())
-  const [startTime, setStartTime] = useState(null)
-  const [settings, setSettings] = useState(null)
+  const [gameState, setGameState] = useState(null);
+  const [players, setPlayers] = useState(new Map());
+  const [startTime, setStartTime] = useState(null);
+  const [settings, setSettings] = useState(null);
 
-  const wsRef = useRef(null)
+  const wsRef = useRef(null);
 
   useEffect(() => {
-    const ws = new WebSocket("ws://" + location.host + "/ws")
-    wsRef.current = ws
+    const ws = new WebSocket("ws://" + location.host + "/ws");
+    wsRef.current = ws;
 
     ws.onopen = () => {
-      sendMessage("join", { username })
-    }
+      sendMessage("join", { username });
+    };
 
     ws.onmessage = (event) => {
-      const packet = JSON.parse(event.data)
-      handleServerMessage(packet)
-    }
+      const packet = JSON.parse(event.data);
+      handleServerMessage(packet);
+    };
 
     ws.onclose = () => {
-      wsRef.current = null
-    }
+      wsRef.current = null;
+    };
 
     ws.onerror = (error) => {
-      console.error("WebSocket error:", error)
-    }
+      console.error("WebSocket error:", error);
+    };
 
     return () => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        console.log("close", wsRef.current.readyState)
-        wsRef.current.close()
+        console.log("close", wsRef.current.readyState);
+        wsRef.current.close();
         wsRef.current = null;
       }
-    }
-  }, [username])
-
-  const requestRef = useRef(null);
-  const [progress, setProgress] = useState(null);
-
-  useEffect(() => {
-    function step(timestamp) {
-      if (startTime === null) {
-        cancelAnimationFrame(requestRef.current);
-        return;
-      }
-      const diff = timestamp - startTime;
-      if (diff >= gameState.params.total_duration_ms) {
-        setStartTime(null);
-        setProgress(1.0);
-        cancelAnimationFrame(requestRef.current);
-        return;
-      }
-      setProgress((performance.now() - startTime) / gameState.params.total_duration_ms);
-      requestRef.current = requestAnimationFrame(step);
-    }
-
-    requestRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(requestRef.current);
-  }, [startTime]);
+    };
+  }, [username]);
 
   const handleServerMessage = (packet) => {
     switch (packet.type) {
       case "update_players":
-        setPlayers((prev) => handlePlayerUpdate(prev, new Map(Object.entries(packet.data))));
-        break
+        setPlayers((prev) =>
+          handlePlayerUpdate(prev, new Map(Object.entries(packet.data))),
+        );
+        break;
 
       case "update_game_state":
-        setGameState(packet.data)
-        setStartTime(packet.data?.params?.total_duration_ms ? performance.now() - packet.data.params.total_duration_ms + packet.data.params.time_remaining_ms : null);
-        break
+        console.log(packet.data);
+        setGameState(packet.data);
+        setStartTime(
+          packet.data?.params?.total_duration_ms
+            ? performance.now() -
+                packet.data.params.total_duration_ms +
+                packet.data.params.time_remaining_ms
+            : null,
+        );
+        break;
       case "update_settings":
-        setSettings(packet.data)
-        break
+        setSettings(packet.data);
+        break;
     }
-  }
+  };
 
   const sendMessage = (type, data = null) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type, data }))
+      wsRef.current.send(JSON.stringify({ type, data }));
     }
-  }
+  };
 
   const handleBuzz = () => {
-    sendMessage("buzz")
-  }
+    sendMessage("buzz");
+  };
 
   const handlePlayerGuessed = () => {
     if (performance.now() - startTime > 500) {
-      sendMessage("player_guessed")
+      sendMessage("player_guessed");
     }
-  }
-
-  const formatTime = (ms) => {
-    return Math.max(0, ms / 1000).toFixed(1);
-  }
+  };
 
   if (players.size === 0 || gameState === null || settings === null) {
     return (
@@ -383,7 +446,7 @@ function Game({ username, onLogout }) {
           <div className="spinner"></div>
         </div>
       </div>
-    )
+    );
   }
 
   return (
@@ -392,31 +455,40 @@ function Game({ username, onLogout }) {
         <h1>Guess the Song</h1>
         <div className="player-info">
           <div onClick={onLogout}>{username}</div>
-          {
-            gameState.state == "waiting_on_round_start" &&
-            <SettingsDialog settings={settings} onSubmit={(settings) => sendMessage("update_settings", settings)} />
-          }
+          {gameState.state == "waiting_on_round_start" && (
+            <SettingsDialog
+              settings={settings}
+              onSubmit={(settings) => sendMessage("update_settings", settings)}
+            />
+          )}
         </div>
       </header>
 
       <div className="game-area">
         {gameState.state === "waiting_on_round_start" && (
           <div className="game-state waiting-start">
-            {
-              gameState.params.last_round_answer && (
-                <>
-                  <h2>This was</h2>
-                  <img
-                    src={gameState.params.last_round_answer.album_cover_url}
-                    alt="Album cover"
-                    style={{ maxWidth: '100%', alignSelf: 'center' }}
-                  />
-                  <div className="song-name">{gameState.params.last_round_answer.name}</div>
-                  <div className="artist-name">{gameState.params.last_round_answer.artist}</div>
-                  <hr />
-                  <ScoreSelector handleSubmitScore={(score) => sendMessage("submit_score", { score })} />
-                </>)
-            }
+            {gameState.params.last_round_answer && (
+              <>
+                <h2>This was</h2>
+                <img
+                  src={gameState.params.last_round_answer.album_cover_url}
+                  alt="Album cover"
+                  style={{ maxWidth: "100%", alignSelf: "center" }}
+                />
+                <div className="song-name">
+                  {gameState.params.last_round_answer.name}
+                </div>
+                <div className="artist-name">
+                  {gameState.params.last_round_answer.artist}
+                </div>
+                <hr />
+                <ScoreSelector
+                  handleSubmitScore={(score) =>
+                    sendMessage("submit_score", { score })
+                  }
+                />
+              </>
+            )}
             <div className="scoreboard">
               <div className="scoreboard-header">
                 <div className="col name">Player</div>
@@ -428,22 +500,47 @@ function Game({ username, onLogout }) {
               <div className="scoreboard-body">
                 {Array.from(players.entries()).map(
                   ([name, { scores, online, confirmed }]) => {
-                    const total = scores.reduce((sum, [, value]) => sum + value, 0);
+                    const total = scores.reduce(
+                      (sum, [, value]) => sum + value,
+                      0,
+                    );
                     let last = 0.0;
-                    if (scores.length > 0 && scores[scores.length - 1][0] === gameState.params.round - 1) {
+                    if (
+                      scores.length > 0 &&
+                      scores[scores.length - 1][0] === gameState.round - 1
+                    ) {
                       last = scores[scores.length - 1][1];
                     }
-                    return <ScoreRow key={name} player={{ name, total, last, online, confirmed }} />
-                  })}
+                    return (
+                      <ScoreRow
+                        key={name}
+                        player={{ name, total, last, online, confirmed }}
+                      />
+                    );
+                  },
+                )}
               </div>
             </div>
             <hr />
-            <h2>Ready to start a new round?</h2>
-            <button onClick={() => sendMessage("start_round")} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
+            <h2>Ready to start round {gameState.round + 1}?</h2>
+            <button
+              onClick={() => sendMessage("start_round")}
+              className="primary-button"
+              style={{
+                filter: players.get(username).confirmed
+                  ? "brightness(70%)"
+                  : "brightness(100%)",
+              }}
+            >
               Start Round (
-              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
+              {players
+                .values()
+                .reduce(
+                  (cnt, player) => cnt + (player.confirmed && player.online),
+                  0,
+                )}
               /
-              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
+              {players.values().reduce((cnt, player) => cnt + player.online, 0)}
               )
             </button>
           </div>
@@ -451,62 +548,121 @@ function Game({ username, onLogout }) {
 
         {gameState.state === "listening" && (
           <div className="game-state listening">
-            <h2>Listen to the song...</h2>
-            <RadialProgressBar progress={progress}>
-              <button className="inside-radial-progress-bar" onClick={handleBuzz} onTouchStart={handleBuzz}>Buzz</button>
+            <h1>Round {gameState.round}</h1>
+            <h2>Listen to the song</h2>
+            <RadialProgressBar
+              startTime={startTime}
+              totalDuration={gameState.params.total_duration_ms}
+            >
+              <button
+                className="inside-radial-progress-bar"
+                onClick={handleBuzz}
+                onTouchStart={handleBuzz}
+              >
+                Buzz
+              </button>
             </RadialProgressBar>
-            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to listen</span>
+            <RemainingTime
+              startTime={startTime}
+              totalDuration={gameState.params.total_duration_ms}
+            />
           </div>
         )}
 
         {gameState.state === "guessing" && (
           <div className="game-state guessing">
+            <h1>Round {gameState.round}</h1>
             <h2>
               {gameState.params.player === username
-                ? "Your turn to guess!"
+                ? "You are guessing!"
                 : `${gameState.params.player} is guessing...`}
             </h2>
-            {
-              gameState.params.player === username ?
-                <RadialProgressBar progress={progress}>
-                  <button onClick={handlePlayerGuessed} className="inside-radial-progress-bar" style={{ background: "hsla(56, 50%, 50%, 1.00)" }}>Done</button>
-                </RadialProgressBar> :
-                <RadialProgressBar progress={progress}>
-                  <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar" style={{ background: "hsla(9, 50%, 50%, 1.00)" }}>Buzz</button>
-                </RadialProgressBar>
-            }
-            <span className="time-remaining">{formatTime(gameState.params.total_duration_ms + startTime - performance.now())}s to guess</span>
+            {gameState.params.player === username ? (
+              <RadialProgressBar
+                startTime={startTime}
+                totalDuration={gameState.params.total_duration_ms}
+              >
+                <button
+                  onClick={handlePlayerGuessed}
+                  className="inside-radial-progress-bar"
+                  style={{ background: "hsla(56, 50%, 50%, 1.00)" }}
+                >
+                  Done
+                </button>
+              </RadialProgressBar>
+            ) : (
+              <RadialProgressBar
+                startTime={startTime}
+                totalDuration={gameState.params.total_duration_ms}
+              >
+                <button
+                  onClick={handleBuzz}
+                  onTouchStart={handleBuzz}
+                  className="inside-radial-progress-bar"
+                  style={{ background: "hsla(9, 50%, 50%, 1.00)" }}
+                >
+                  Buzz
+                </button>
+              </RadialProgressBar>
+            )}
+            <RemainingTime
+              startTime={startTime}
+              totalDuration={gameState.params.total_duration_ms}
+            />
           </div>
         )}
 
         {gameState.state === "waiting_on_correct_answer" && (
           <div className="game-state waiting-answer">
+            <h1>Round {gameState.round}</h1>
             <h2>Any ideas?</h2>
             <div
               className="button-wrapper"
               style={{ height: 180, position: "relative" }}
             >
-              <button onClick={handleBuzz} onTouchStart={handleBuzz} className="inside-radial-progress-bar">Buzz</button>
+              <button
+                onClick={handleBuzz}
+                onTouchStart={handleBuzz}
+                className="inside-radial-progress-bar"
+              >
+                Buzz
+              </button>
             </div>
-            <button onClick={() => sendMessage("show_answer")} className="primary-button" style={{ filter: players.get(username).confirmed ? "brightness(70%)" : "brightness(100%)" }}>
+            <button
+              onClick={() => sendMessage("show_answer")}
+              className="primary-button"
+              style={{
+                filter: players.get(username).confirmed
+                  ? "brightness(70%)"
+                  : "brightness(100%)",
+              }}
+            >
               Show Answer (
-              {players.values().reduce((cnt, player) => cnt + (player.confirmed && player.online), 0)}
+              {players
+                .values()
+                .reduce(
+                  (cnt, player) => cnt + (player.confirmed && player.online),
+                  0,
+                )}
               /
-              {players.values().reduce((cnt, player) => cnt + (player.online), 0)}
+              {players.values().reduce((cnt, player) => cnt + player.online, 0)}
               )
             </button>
-            <button onClick={() => sendMessage("request_replay")} className="secondary-button">
+            <button
+              onClick={() => sendMessage("request_replay")}
+              className="secondary-button"
+            >
               Replay Song
             </button>
           </div>
         )}
       </div>
     </div>
-  )
+  );
 }
 
 function App() {
-  const [username, setUsername] = useState(null)
+  const [username, setUsername] = useState(null);
 
   const handleJoin = (formData) => {
     console.log(formData);
@@ -514,7 +670,7 @@ function App() {
     if (username) {
       setUsername(username);
     }
-  }
+  };
 
   if (!username) {
     return (
@@ -535,10 +691,10 @@ function App() {
           </form>
         </div>
       </div>
-    )
+    );
   }
 
-  return <Game username={username} onLogout={() => setUsername(null)} />
+  return <Game username={username} onLogout={() => setUsername(null)} />;
 }
 
-export default App
+export default App;

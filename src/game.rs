@@ -12,11 +12,9 @@ pub struct Player {
     confirmed: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum GameState {
-    WaitingOnRoundStart {
-        round: usize,
-    },
+    WaitingOnRoundStart,
     Listening {
         started: tokio::time::Instant,
         deadline: tokio::time::Instant,
@@ -68,7 +66,7 @@ impl GameHandle {
     pub fn new(provider: SpotifyProvider) -> Self {
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
         let game = Game {
-            state: GameState::WaitingOnRoundStart { round: 0 },
+            state: GameState::WaitingOnRoundStart,
             receiver,
             players: Vec::new(),
             rounds: Vec::new(),
@@ -179,7 +177,10 @@ impl Game {
     async fn on_listening_finished(&mut self) {
         self.provider.pause().await.unwrap();
         self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-            protocol::GameStateUpdate::WaitingOnCorrectAnswer,
+            protocol::GameStateUpdate {
+                params: protocol::GameStateParams::WaitingOnCorrectAnswer,
+                round: self.rounds.len(),
+            },
         ))
         .await;
         self.state = GameState::WaitingOnCorrectAnswer;
@@ -192,10 +193,13 @@ impl Game {
             let started = tokio::time::Instant::now();
             let deadline = started + duration;
             self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                protocol::GameStateUpdate::Guessing {
-                    player: player.clone(),
-                    time_remaining_ms: duration.as_millis() as i64,
-                    total_duration_ms: duration.as_millis() as i64,
+                protocol::GameStateUpdate {
+                    params: protocol::GameStateParams::Guessing {
+                        player: player.clone(),
+                        time_remaining_ms: duration.as_millis() as i64,
+                        total_duration_ms: duration.as_millis() as i64,
+                    },
+                    round: self.rounds.len(),
                 },
             ))
             .await;
@@ -206,7 +210,10 @@ impl Game {
             };
         } else {
             self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                protocol::GameStateUpdate::WaitingOnCorrectAnswer,
+                protocol::GameStateUpdate {
+                    params: protocol::GameStateParams::WaitingOnCorrectAnswer,
+                    round: self.rounds.len(),
+                },
             ))
             .await;
             self.state = GameState::WaitingOnCorrectAnswer;
@@ -214,9 +221,9 @@ impl Game {
     }
 
     fn client_game_state(&self) -> protocol::GameStateUpdate {
-        match &self.state {
-            GameState::WaitingOnRoundStart { round } => {
-                protocol::GameStateUpdate::WaitingOnRoundStart {
+        let params = match &self.state {
+            GameState::WaitingOnRoundStart => {
+                protocol::GameStateParams::WaitingOnRoundStart {
                     last_round_answer: self.rounds.iter().last().map(|round| {
                         protocol::CorrectAnswer {
                             name: round.name(),
@@ -224,10 +231,9 @@ impl Game {
                             album_cover_url: round.album_cover_url(),
                         }
                     }),
-                    round: *round,
                 }
             }
-            GameState::Listening { deadline, started } => protocol::GameStateUpdate::Listening {
+            GameState::Listening { deadline, started } => protocol::GameStateParams::Listening {
                 time_remaining_ms: deadline
                     .duration_since(tokio::time::Instant::now())
                     .as_millis() as i64,
@@ -237,14 +243,19 @@ impl Game {
                 player,
                 deadline,
                 started,
-            } => protocol::GameStateUpdate::Guessing {
+            } => protocol::GameStateParams::Guessing {
                 player: player.clone(),
                 time_remaining_ms: deadline
                     .duration_since(tokio::time::Instant::now())
                     .as_millis() as i64,
                 total_duration_ms: deadline.duration_since(*started).as_millis() as i64,
             },
-            GameState::WaitingOnCorrectAnswer => protocol::GameStateUpdate::WaitingOnCorrectAnswer,
+            GameState::WaitingOnCorrectAnswer => protocol::GameStateParams::WaitingOnCorrectAnswer,
+        };
+
+        protocol::GameStateUpdate {
+            params,
+            round: self.rounds.len(),
         }
     }
 
@@ -335,7 +346,7 @@ impl Game {
                 ))
                 .await;
             }
-            (GameState::WaitingOnRoundStart { round }, GameEvent::SubmitScore { score }) => {
+            (GameState::WaitingOnRoundStart, GameEvent::SubmitScore { score }) => {
                 let player = self
                     .players
                     .iter_mut()
@@ -346,7 +357,7 @@ impl Game {
                 {
                     *current_score = score;
                     let update = protocol::PlayerUpdate {
-                        scores: Some([(round - 1, score)].into()),
+                        scores: Some([(self.rounds.len() - 1, score)].into()),
                         online: None,
                         confirmed: Some(false),
                     };
@@ -397,9 +408,12 @@ impl Game {
                     let deadline = started + duration;
 
                     self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                        protocol::GameStateUpdate::Listening {
-                            time_remaining_ms: duration.as_millis() as i64,
-                            total_duration_ms: duration.as_millis() as i64,
+                        protocol::GameStateUpdate {
+                            params: protocol::GameStateParams::Listening {
+                                time_remaining_ms: duration.as_millis() as i64,
+                                total_duration_ms: duration.as_millis() as i64,
+                            },
+                            round: self.rounds.len(),
                         },
                     ))
                     .await;
@@ -470,6 +484,7 @@ impl Game {
                 }
                 self.provider.pause().await?;
                 self.on_guessing_finished().await;
+                self.provider.play_buzz().await?;
             }
             (
                 GameState::Guessing {
@@ -502,9 +517,12 @@ impl Game {
                 let deadline = started + duration;
 
                 self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                    protocol::GameStateUpdate::Listening {
-                        time_remaining_ms: duration.as_millis() as i64,
-                        total_duration_ms: duration.as_millis() as i64,
+                    protocol::GameStateUpdate {
+                        params: protocol::GameStateParams::Listening {
+                            time_remaining_ms: duration.as_millis() as i64,
+                            total_duration_ms: duration.as_millis() as i64,
+                        },
+                        round: self.rounds.len(),
                     },
                 ))
                 .await;
@@ -540,19 +558,19 @@ impl Game {
                     self.reset_confirmations().await;
                     let round = self.rounds.last().unwrap();
                     self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
-                        protocol::GameStateUpdate::WaitingOnRoundStart {
-                            last_round_answer: Some(protocol::CorrectAnswer {
-                                name: round.name(),
-                                artist: round.artist(),
-                                album_cover_url: round.album_cover_url(),
-                            }),
+                        protocol::GameStateUpdate {
+                            params: protocol::GameStateParams::WaitingOnRoundStart {
+                                last_round_answer: Some(protocol::CorrectAnswer {
+                                    name: round.name(),
+                                    artist: round.artist(),
+                                    album_cover_url: round.album_cover_url(),
+                                }),
+                            },
                             round: self.rounds.len(),
                         },
                     ))
                     .await;
-                    self.state = GameState::WaitingOnRoundStart {
-                        round: self.rounds.len(),
-                    };
+                    self.state = GameState::WaitingOnRoundStart;
                 }
             }
             (state, event) => tracing::warn!(?state, ?event, "Unexpected event for this state"),
@@ -615,9 +633,13 @@ impl Game {
 }
 
 pub mod spotify {
-    use std::sync::Arc;
+    use std::{
+        path::Path,
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
 
-    use anyhow::Context;
+    use anyhow::{Context, anyhow};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use librespot::{
         core::{Session, SessionConfig, SpotifyId, cache::Cache},
@@ -633,6 +655,7 @@ pub mod spotify {
     };
     use rand::{Rng, rng, seq::SliceRandom};
     use serde::{Deserialize, Serialize};
+
     use tracing::info;
 
     use crate::cover_cache;
@@ -650,8 +673,7 @@ pub mod spotify {
         shuffle_order: Vec<SpotifyId>,
         session: Session,
         cover_cache: cover_cache::CoverCacheHandle,
-        playback_start: tokio::sync::mpsc::UnboundedReceiver<()>,
-        sender: std::sync::mpsc::Sender<PlaybackMessage>,
+        audio_thread: AudioThread,
     }
 
     pub struct Round {
@@ -659,7 +681,7 @@ pub mod spotify {
         /// Segment start timestamp in milliseconds
         start_ts: i64,
         /// Segment duration in milliseconds
-        duration: i32,
+        duration: usize,
         album_cover: String,
     }
 
@@ -683,29 +705,138 @@ pub mod spotify {
             Some(self.album_cover.clone())
         }
 
-        pub fn duration(&self) -> i32 {
+        pub fn duration(&self) -> usize {
             self.duration
         }
     }
 
-    struct CpalBackend {
-        buffer: Vec<f32>,
-        // done: bool,
-        device: cpal::Device,
-        config: cpal::StreamConfig,
-        // stream: Option<cpal::Stream>,
-        speed: f32,
-        reverse: bool,
-        duration_ms: usize,
-        playback_start: tokio::sync::mpsc::UnboundedSender<()>,
-        receiver: std::sync::mpsc::Receiver<PlaybackMessage>,
+    #[derive(Clone)]
+    pub struct AudioThread {
+        sender: std::sync::mpsc::SyncSender<AudioMessage>,
     }
 
-    enum PlaybackMessage {
+    impl AudioThread {
+        pub fn new() -> anyhow::Result<Self> {
+            let (device, config) = cpal_device().context("while selecting audio output device")?;
+            let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+
+            std::thread::Builder::new()
+                .name(String::from("audio"))
+                .spawn(move || {
+                    let mut backend = AudioBackend {
+                        buffer: Vec::new(),
+                        device,
+                        config,
+                        receiver,
+                        speed: 1.0,
+                        reverse: false,
+                        duration_ms: 10000,
+                        subscribers: Vec::new(),
+                        playing: Arc::new(AtomicBool::new(false)),
+                    };
+
+                    backend.process_commands().unwrap();
+                    info!("Audio thread is closed");
+                })?;
+
+            Ok(AudioThread { sender })
+        }
+
+        pub fn sub_on_play_events(
+            &self,
+        ) -> tokio::sync::mpsc::UnboundedReceiver<anyhow::Result<usize>> {
+            let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel();
+            self.sender
+                .send(AudioMessage::SubscribeOnPlayEvents(event_sender))
+                .ok();
+            event_receiver
+        }
+
+        // pub fn commands_sender(&self) -> std::sync::mpsc::SyncSender<AudioMessage> {
+        //     self.sender.clone()
+        // }
+
+        pub fn set_duration(&self, duration: i32) -> anyhow::Result<()> {
+            self.sender.send(AudioMessage::SetDuration(duration))?;
+            Ok(())
+        }
+
+        pub fn pause(&self) -> anyhow::Result<()> {
+            self.sender.send(AudioMessage::Pause)?;
+            Ok(())
+        }
+
+        pub fn set_playback_speed(&self, speed: f32) -> anyhow::Result<()> {
+            self.sender.send(AudioMessage::SetPlaybackSpeed(speed))?;
+            Ok(())
+        }
+
+        pub fn set_reverse(&self, reversed: bool) -> anyhow::Result<()> {
+            self.sender.send(AudioMessage::SetReverse(reversed))?;
+            Ok(())
+        }
+
+        pub fn play(&self, samples: Vec<f32>) -> anyhow::Result<()> {
+            self.sender.send(AudioMessage::Play { samples })?;
+            Ok(())
+        }
+
+        /// Push samples from librespot backend to the audio thread.
+        /// The audio thread will start playback automatically when the required
+        /// number of samples is received. This function blocks librespot
+        /// backend thread until playback is finished.
+        pub fn spotify_push_samples(&self, samples: Vec<f32>) -> anyhow::Result<()> {
+            // Rendezvous channel is used to block librespot thread while audio
+            // is playing. This is done to avoid buffering more samples than
+            // needed. Note that librespot is running this code on a dedicated
+            // thread with separate tokio runtime but not in an async function
+            // so we cannot await here.
+            let (sender, recevier) = std::sync::mpsc::sync_channel(0);
+            self.sender
+                .send(AudioMessage::Samples { samples, sender })?;
+            recevier.recv()?;
+            Ok(())
+        }
+
+        pub fn spotify_flush_samples(&self) -> anyhow::Result<()> {
+            // The audio thread will not start playback until it receives
+            // required number of samples. This means that when player reaches
+            // the end of the song, the game will block since the audio thread
+            // is expecting more samples to start new round.
+            // Ideally this sould never happend if the duration is set right.
+            // But just to be safe we can send EndOfTrack message to audio
+            // thread to play what we have
+            self.sender.send(AudioMessage::EndOfTrack)?;
+            Ok(())
+        }
+    }
+
+    pub struct AudioBackend {
+        buffer: Vec<f32>,
+        device: cpal::Device,
+        config: cpal::StreamConfig,
+        playing: Arc<AtomicBool>,
+        speed: f32,
+        reverse: bool,
+        duration_ms: i32,
+        receiver: std::sync::mpsc::Receiver<AudioMessage>,
+        subscribers: Vec<tokio::sync::mpsc::UnboundedSender<anyhow::Result<usize>>>,
+    }
+
+    pub enum AudioMessage {
         SetPlaybackSpeed(f32),
         SetReverse(bool),
-        SetDuration(usize),
+        SetDuration(i32),
+        Play {
+            samples: Vec<f32>,
+        },
+        Samples {
+            samples: Vec<f32>,
+            sender: std::sync::mpsc::SyncSender<()>,
+        },
+        EndOfTrack,
         Pause,
+        SubscribeOnPlayEvents(tokio::sync::mpsc::UnboundedSender<anyhow::Result<usize>>),
     }
 
     /// Cubic interpolation
@@ -774,25 +905,60 @@ pub mod spotify {
         Ok((device, config))
     }
 
-    impl CpalBackend {
-        fn process_updates(&mut self) {
-            while let Ok(message) = self.receiver.try_recv() {
-                match message {
-                    PlaybackMessage::SetPlaybackSpeed(speed) => self.speed = speed,
-                    PlaybackMessage::SetReverse(reverse) => self.reverse = reverse,
-                    PlaybackMessage::SetDuration(duration) => self.duration_ms = duration,
-                    PlaybackMessage::Pause => {}
+    impl AudioBackend {
+        fn process_commands(&mut self) -> anyhow::Result<()> {
+            while let Ok(message) = self.receiver.recv() {
+                self.process_command(message)?;
+            }
+            Ok(())
+        }
+
+        fn process_command(&mut self, message: AudioMessage) -> anyhow::Result<()> {
+            // info!(?message, "processing");
+            match message {
+                AudioMessage::SetPlaybackSpeed(speed) => self.speed = speed,
+                AudioMessage::SetReverse(reverse) => self.reverse = reverse,
+                AudioMessage::SetDuration(duration) => self.duration_ms = duration,
+                AudioMessage::Pause => {}
+                AudioMessage::SubscribeOnPlayEvents(sender) => self.subscribers.push(sender),
+                AudioMessage::Samples {
+                    mut samples,
+                    sender,
+                } => {
+                    // info!("received {} samples", samples.len());
+                    self.buffer.append(&mut samples);
+                    // info!("total size is {}", self.buffer.len());
+                    if self.buffer.len() >= self.expected_buffer_size() {
+                        self.play_buffer()?;
+                    }
+                    let _ = sender.send(());
+                }
+                AudioMessage::EndOfTrack => {
+                    tracing::warn!(
+                        "Expected {} samples, but the player stopped after {}. Playing what we have.",
+                        self.expected_buffer_size(),
+                        self.buffer.len()
+                    );
+                    self.play_buffer()?;
+                }
+                AudioMessage::Play { samples } => {
+                    self.buffer = samples;
+                    self.play_buffer()?;
                 }
             }
+            Ok(())
         }
 
         fn wait_on_pause(&mut self) {
-            while let Ok(message) = self.receiver.recv() {
-                match message {
-                    PlaybackMessage::SetPlaybackSpeed(speed) => self.speed = speed,
-                    PlaybackMessage::SetReverse(reverse) => self.reverse = reverse,
-                    PlaybackMessage::Pause => return,
-                    PlaybackMessage::SetDuration(duration) => self.duration_ms = duration,
+            loop {
+                if let Ok(message) = self.receiver.recv_timeout(Duration::from_millis(100)) {
+                    match message {
+                        AudioMessage::Pause => break,
+                        _ => {}
+                    }
+                    self.process_command(message).unwrap();
+                } else if !self.playing.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
                 }
             }
         }
@@ -803,11 +969,18 @@ pub mod spotify {
                 & !1
         }
 
-        fn play_buffer(&mut self) {
+        fn play_buffer(&mut self) -> anyhow::Result<()> {
             tracing::info!("Playing {} samples", self.buffer.len());
+
             let mut buffer = std::mem::take(&mut self.buffer);
-            tracing::warn!(self.speed, self.reverse, len = buffer.len(), "Playing");
+
             buffer.truncate(self.expected_buffer_size());
+
+            let samples_per_second = self.config.sample_rate.0 * self.config.channels as u32;
+
+            // let duration_ms = (buffer.len() as f32 * 1000.0
+            //     / librespot::playback::SAMPLES_PER_SECOND as f32
+            //     / self.speed as f32) as usize;
 
             if self.reverse {
                 buffer.reverse();
@@ -822,71 +995,126 @@ pub mod spotify {
                 );
             }
 
-            let mut pos = 0;
+            let duration_ms = (buffer.len() * 1000) / samples_per_second as usize;
 
+            match self.start_playback(buffer) {
+                Ok(_stream) => {
+                    self.subscribers
+                        .retain(|sender| sender.send(Ok(duration_ms)).is_ok());
+                    self.wait_on_pause();
+                    self.playing
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
+                Err(e) => {
+                    self.subscribers.retain(|sender| {
+                        sender
+                            .send(Err(anyhow!("Failed to start playback: {}", e)))
+                            .is_ok()
+                    });
+                }
+            }
+            Ok(())
+        }
+
+        fn start_playback(&mut self, buffer: Vec<f32>) -> anyhow::Result<cpal::Stream> {
+            tracing::warn!(self.speed, self.reverse, len = buffer.len(), "Playing");
+
+            let mut pos = 0;
+            let playing = self.playing.clone();
             let stream = self
                 .device
                 .build_output_stream(
                     &self.config,
                     move |output: &mut [f32], _info| {
                         for sample_out in output.iter_mut() {
-                            *sample_out = *buffer.get(pos as usize).unwrap_or(&0.0) as f32;
+                            *sample_out = *buffer.get(pos as usize).unwrap_or(&0.0);
                             pos += 1;
+                        }
+                        if pos >= buffer.len() {
+                            playing.store(false, std::sync::atomic::Ordering::Relaxed);
                         }
                     },
                     |err| tracing::error!("Stream error: {}", err),
                     None,
                 )
-                .inspect_err(|e| tracing::error!("CPAL error: {}", e))
-                .ok()
-                .unwrap();
+                .inspect_err(|e| tracing::error!("CPAL error: {}", e))?;
 
-            stream.play().unwrap();
-            self.playback_start.send(()).unwrap();
-            self.wait_on_pause();
+            stream.play()?;
+            self.playing
+                .store(true, std::sync::atomic::Ordering::Release);
+            Ok(stream)
         }
     }
 
-    impl audio_backend::Sink for CpalBackend {
+    struct SenderBackend {
+        handle: AudioThread,
+    }
+
+    impl audio_backend::Sink for SenderBackend {
         fn write(
             &mut self,
             packet: librespot::playback::decoder::AudioPacket,
             _converter: &mut librespot::playback::convert::Converter,
         ) -> audio_backend::SinkResult<()> {
-            let mut samples = packet
+            let samples = packet
                 .samples()
                 .unwrap()
                 .iter()
                 .map(|v| *v as f32)
                 .collect::<Vec<_>>();
-            self.buffer.append(&mut samples);
+            tracing::debug!("Sink write {} samples", samples.len());
 
-            // tracing::warn!("buffer size {}", self.buffer.len());
-            if self.buffer.len() >= self.expected_buffer_size() {
-                self.play_buffer();
+            self.handle.spotify_push_samples(samples).unwrap();
+            Ok(())
+        }
+    }
+
+    pub fn decode_sound(path: impl AsRef<Path>) -> anyhow::Result<Vec<f32>> {
+        let file = Box::new(std::fs::File::open(path).context("while opening buzz file")?);
+        let mut probed = symphonia::default::get_probe()
+            .format(
+                &Default::default(),
+                symphonia::core::io::MediaSourceStream::new(file, Default::default()),
+                &Default::default(),
+                &Default::default(),
+            )
+            .unwrap();
+
+        let track = probed.format.default_track().context("No track")?;
+        let track_id = track.id;
+
+        let mut decoder =
+            symphonia::default::get_codecs().make(&track.codec_params, &Default::default())?;
+        let mut sample_buf = None;
+        let mut buffer = Vec::new();
+
+        while let Ok(packet) = probed.format.next_packet() {
+            if packet.track_id() != track_id {
+                continue;
             }
-            Ok(())
-        }
 
-        fn start(&mut self) -> audio_backend::SinkResult<()> {
-            self.process_updates();
-            // tracing::warn!("start");
-            Ok(())
-        }
+            match decoder.decode(&packet) {
+                Ok(audio_buf) => {
+                    if sample_buf.is_none() {
+                        let spec = *audio_buf.spec();
 
-        // fn stop(&mut self) -> audio_backend::SinkResult<()> {
-        //     tracing::warn!("backend stop");
-        //     if !self.buffer.is_empty() {
-        //         // Assuming that stop is called because the end of the track is reached
-        //         tracing::warn!(
-        //             "Expected {} samples, but the player stopped after {}. Playing what we have.",
-        //             self.expected_buffer_size(),
-        //             self.buffer.len()
-        //         );
-        //         self.play_buffer();
-        //     }
-        //     Ok(())
-        // }
+                        let duration = audio_buf.capacity() as u64;
+
+                        sample_buf = Some(symphonia::core::audio::SampleBuffer::<f32>::new(
+                            duration, spec,
+                        ));
+                    }
+
+                    if let Some(buf) = &mut sample_buf {
+                        buf.copy_interleaved_ref(audio_buf);
+                        buffer.extend_from_slice(buf.samples());
+                    }
+                }
+                Err(symphonia::core::errors::Error::DecodeError(_)) => (),
+                Err(_) => break,
+            }
+        }
+        Ok(buffer)
     }
 
     const CACHE: &str = ".cache";
@@ -906,40 +1134,26 @@ pub mod spotify {
             let session = Session::new(SessionConfig::default(), Some(cache));
             session.connect(credentials, true).await?;
 
-            let (device, config) = cpal_device()?;
-
-            let (playback_start_tx, playback_start_rx) = tokio::sync::mpsc::unbounded_channel();
-            let (playback_messages_tx, playback_messages_rx) = std::sync::mpsc::channel();
-
+            let audio_thread = AudioThread::new()?;
+            let audio_thread_clone = audio_thread.clone();
             let player = Player::new(
                 PlayerConfig::default(),
                 session.clone(),
                 Box::new(NoOpVolume),
                 move || {
-                    Box::new(CpalBackend {
-                        buffer: Vec::new(),
-                        device,
-                        config,
-                        playback_start: playback_start_tx,
-                        receiver: playback_messages_rx,
-                        speed: 1.0,
-                        reverse: false,
-                        duration_ms: 10000,
+                    Box::new(SenderBackend {
+                        handle: audio_thread_clone,
                     })
                 },
             );
 
-            let sender = playback_messages_tx.clone();
             let mut player_events = player.get_player_event_channel();
-            let player_clone = player.clone();
+            let audio_thread_clone = audio_thread.clone();
             tokio::spawn(async move {
                 while let Some(event) = player_events.recv().await {
                     if let PlayerEvent::EndOfTrack { .. } = event {
-                        tracing::warn!("End of track. Pausing the player");
-                        playback_messages_tx.send(PlaybackMessage::Pause).unwrap();
-                        player_clone.pause();
+                        audio_thread_clone.spotify_flush_samples().unwrap();
                     }
-                    info!(?event, "player event");
                 }
             });
 
@@ -953,8 +1167,7 @@ pub mod spotify {
                 cover_cache,
                 player,
                 shuffle_order: Vec::new(),
-                playback_start: playback_start_rx,
-                sender,
+                audio_thread,
             })
         }
 
@@ -1079,11 +1292,13 @@ pub mod spotify {
             let start_ts = rng().random_range(0..=track.duration - real_segment_duration) as i64;
             let duration = (real_segment_duration as f32 / settings.speed).floor() as i32;
 
-            self.sender
-                .send(PlaybackMessage::SetDuration(duration as usize))?;
+            self.audio_thread.set_duration(duration)?;
+            let mut play_event = self.audio_thread.sub_on_play_events();
             self.player.load(track.id, true, start_ts as u32);
-
-            self.playback_start.recv().await;
+            let duration = play_event
+                .recv()
+                .await
+                .context("while waiting on playback start")??;
 
             Ok(Round {
                 track,
@@ -1095,26 +1310,45 @@ pub mod spotify {
 
         pub async fn replay(&mut self, round: &Round) -> anyhow::Result<()> {
             self.update_session().await?;
+
+            let mut play_event = self.audio_thread.sub_on_play_events();
             self.player
                 .load(round.track.id, true, round.start_ts as u32);
-            self.playback_start.recv().await;
+            play_event
+                .recv()
+                .await
+                .context("while waiting on playback start")??;
+
+            Ok(())
+        }
+
+        pub async fn play_buzz(&mut self) -> anyhow::Result<()> {
+            let mut play_event = self.audio_thread.sub_on_play_events();
+            let buffer = decode_sound("media/buzz.wav")?;
+
+            // tracing::info!("buzz sound has {} samples", buffer.len());
+            self.audio_thread.play(buffer)?;
+            play_event
+                .recv()
+                .await
+                .context("while waiting on playback start")??;
             Ok(())
         }
 
         pub async fn pause(&mut self) -> anyhow::Result<()> {
             self.update_session().await?;
             self.player.pause();
-            self.sender.send(PlaybackMessage::Pause)?;
+            self.audio_thread.pause()?;
             Ok(())
         }
 
         pub fn set_playback_speed(&mut self, speed: f32) -> anyhow::Result<()> {
-            self.sender.send(PlaybackMessage::SetPlaybackSpeed(speed))?;
+            self.audio_thread.set_playback_speed(speed)?;
             Ok(())
         }
 
         pub fn set_reverse(&mut self, reversed: bool) -> anyhow::Result<()> {
-            self.sender.send(PlaybackMessage::SetReverse(reversed))?;
+            self.audio_thread.set_reverse(reversed)?;
             Ok(())
         }
     }

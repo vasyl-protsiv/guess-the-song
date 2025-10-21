@@ -1,385 +1,397 @@
 * {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  background: linear-gradient(135deg, hsl(250, 10%, 40%) 0%, hsl(270, 10%, 20%) 100%);
-  background: hsl(240, 5%, 20%);
-  min-height: 100vh;
-  color: hsl(205 10% 95%);
+    font-family:
+        -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: linear-gradient(
+        135deg,
+        hsl(250, 10%, 40%) 0%,
+        hsl(270, 10%, 20%) 100%
+    );
+    background: hsl(240, 5%, 20%);
+    min-height: 100vh;
+    color: hsl(205 10% 95%);
 }
 
 button {
-  color: hsl(205 10% 95%);
+    color: hsl(205 10% 95%);
 }
 
 .app {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
 }
 
 .join-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  padding: 2rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 2rem;
 }
 
 .join-container h1 {
-  font-size: 3rem;
-  margin-bottom: 2rem;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+    font-size: 3rem;
+    margin-bottom: 2rem;
+    text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
 }
 
 .join-form {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  width: 100%;
-  max-width: 300px;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    max-width: 300px;
 }
 
 .username-input {
-  padding: 1rem;
-  font-size: 1.1rem;
-  border: none;
-  border-radius: 8px;
-  background: hsl(240, 5%, 15%);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    padding: 1rem;
+    font-size: 1.1rem;
+    border: none;
+    border-radius: 8px;
+    background: hsl(240, 5%, 15%);
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
 }
 
 input,
 button,
 textarea,
 select {
-  font: inherit;
-  color: inherit;
+    font: inherit;
+    color: inherit;
 }
 
-
 .join-button {
-  padding: 1rem;
-  font-size: 1.1rem;
-  font-weight: bold;
-  background: #4caf50;
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.3s;
+    padding: 1rem;
+    font-size: 1.1rem;
+    font-weight: bold;
+    background: #4caf50;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.3s;
 }
 
 .join-button:hover {
-  background: #45a049;
+    background: #45a049;
 }
 
 .loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
 }
 
 .spinner {
-  width: 40px;
-  height: 40px;
-  border: 4px solid rgba(255, 255, 255, 0.3);
-  border-top: 4px solid white;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-top: 1rem;
+    width: 40px;
+    height: 40px;
+    border: 4px solid rgba(255, 255, 255, 0.3);
+    border-top: 4px solid white;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+    margin-top: 1rem;
 }
 
 @keyframes spin {
-  0% {
-    transform: rotate(0deg);
-  }
+    0% {
+        transform: rotate(0deg);
+    }
 
-  100% {
-    transform: rotate(360deg);
-  }
+    100% {
+        transform: rotate(360deg);
+    }
 }
 
 .game-header {
-  background: hsl(240, 8%, 30%);
-  padding: 1rem 2rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    background: hsl(240, 8%, 30%);
+    padding: 1rem 2rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
 .game-header h1 {
-  font-size: 1.8rem;
+    font-size: 1.8rem;
 }
 
 .player-info {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
+    display: flex;
+    gap: 1rem;
+    align-items: center;
 }
 
 .game-area {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
 }
 
 .game-state {
-  background: hsl(240, 8%, 30%);
-  padding: 2rem 1rem;
-  border-radius: 16px;
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
-  text-align: center;
-  max-width: 600px;
-  min-height: 450px;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 1.0rem;
+    background: hsl(240, 8%, 30%);
+    padding: 2rem 1rem;
+    border-radius: 16px;
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
+    text-align: center;
+    max-width: 600px;
+    min-height: 500px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
 }
 
 .game-state h2 {
-  font-size: 1.8rem;
+    font-size: 1.8rem;
 }
 
 .time-remaining {
-  font-weight: bold;
-  font-size: 1.5rem;
+    font-weight: bold;
+    font-size: 2.5rem;
+    font-family: monospace;
 }
 
 .primary-button {
-  background: hsl(0 50 50);
-  border: none;
-  padding: 1rem 2rem;
-  font-size: 1.1rem;
-  font-weight: bold;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.3s;
-  margin: 0 1rem;
-  width: 230px;
-  align-self: center;
+    background: hsl(0 50 50);
+    border: none;
+    padding: 1rem 2rem;
+    font-size: 1.1rem;
+    font-weight: bold;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.3s;
+    margin: 0 1rem;
+    width: 230px;
+    align-self: center;
 }
 
 .primary-button:hover {
-  filter: brightness(98%);
+    filter: brightness(98%);
 }
 
 .secondary-button {
-  background: hsl(120 40 50);
-  border: none;
-  padding: 1rem 2rem;
-  font-size: 1.1rem;
-  font-weight: bold;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.3s;
-  margin: 0 1rem;
-  width: 230px;
-  align-self: center;
+    background: hsl(120 40 50);
+    border: none;
+    padding: 1rem 2rem;
+    font-size: 1.1rem;
+    font-weight: bold;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.3s;
+    margin: 0 1rem;
+    width: 230px;
+    align-self: center;
 }
 
 .secondary-button:hover {
-  filter: brightness(98%);
+    filter: brightness(98%);
 }
 
 .inside-radial-progress-bar {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
-  user-select: none;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-family:
+        system-ui,
+        -apple-system,
+        "Segoe UI",
+        Roboto,
+        "Helvetica Neue",
+        Arial;
+    user-select: none;
 
-  width: 156px;
-  height: 156px;
-  background: hsl(205 50% 50%);
+    width: 156px;
+    height: 156px;
+    background: hsl(205 50% 50%);
 
-  font-size: 30px;
-  font-weight: bold;
+    font-size: 30px;
+    font-weight: bold;
 }
 
 .inside-radial-progress-bar:active {
-  transform: translate(-50%, -50%) scale(0.98);
+    transform: translate(-50%, -50%) scale(0.98);
 }
 
 .inside-radial-progress-bar:hover {
-  filter: brightness(98%);
+    filter: brightness(98%);
 }
 
 .score-selector {
-  font-size: 1.25rem;
+    font-size: 1.25rem;
 }
 
 .score-button {
-  width: 50px;
-  height: 50px;
-  margin: 5px;
-  border: none;
-  font-size: 1.25rem;
-  font-weight: bold;
-  border-radius: 8px;
-  cursor: pointer;
+    width: 50px;
+    height: 50px;
+    margin: 5px;
+    border: none;
+    font-size: 1.25rem;
+    font-weight: bold;
+    border-radius: 8px;
+    cursor: pointer;
 }
 
 .song-name {
-  font-size: 1.8rem;
-  font-weight: bold;
+    font-size: 1.8rem;
+    font-weight: bold;
 }
 
 .artist-name {
-  font-size: 1.6rem;
-  font-weight: bold;
-  color: hsl(205 15% 80%)
+    font-size: 1.6rem;
+    font-weight: bold;
+    color: hsl(205 15% 80%);
 }
 
 dialog {
-  border: none;
-  padding: 1.5rem;
+    border: none;
+    padding: 1.5rem;
 
-  width: 90%;
-  max-width: 420px;
+    width: 90%;
+    max-width: 420px;
 
-  border-radius: 8px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
+    border-radius: 8px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
 
-  inset: 0;
-  margin: auto;
+    inset: 0;
+    margin: auto;
 
-  background: hsl(240, 8%, 30%);
-  color: hsl(205 10% 95%);
+    background: hsl(240, 8%, 30%);
+    color: hsl(205 10% 95%);
 }
 
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.5);
+    background: rgba(0, 0, 0, 0.5);
 }
 
 dialog button {
-  background: #0066cc;
-  border: none;
-  border-radius: 4px;
-  padding: 0.5rem 1rem;
-  cursor: pointer;
+    background: #0066cc;
+    border: none;
+    border-radius: 4px;
+    padding: 0.5rem 1rem;
+    cursor: pointer;
 }
 
 dialog button:hover {
-  filter: brightness(95%);
+    filter: brightness(95%);
 }
 
-
 .scoreboard-header {
-  display: grid;
-  grid-template-columns: 1fr 50px 50px 55px;
-  gap: 12px;
-  padding: 8px;
-  font-size: 0.95rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.85);
-  background: transparent;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+    display: grid;
+    grid-template-columns: 1fr 50px 50px 55px;
+    gap: 12px;
+    padding: 8px;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.85);
+    background: transparent;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.03);
 }
 
 .score-row {
-  display: grid;
-  grid-template-columns: 1fr 50px 50px 55px;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 14px;
-  transition: background 200ms ease, transform 140ms ease;
-  border-radius: 8px;
+    display: grid;
+    grid-template-columns: 1fr 50px 50px 55px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 14px;
+    transition:
+        background 200ms ease,
+        transform 140ms ease;
+    border-radius: 8px;
 }
 
 .col {
-  font-weight: 700;
+    font-weight: 700;
 }
 
 .last-up {
-  color: hsl(120, 50%, 55%);
+    color: hsl(120, 50%, 55%);
 }
 
 .last-down {
-  color: hsl(15, 80%, 55%);
+    color: hsl(15, 80%, 55%);
 }
 
 .last-zero {
-  color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.6);
 }
 
 .scoreboard {
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 10px;
-  padding: 8px;
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
-  background: hsl(240 10 40);
-  max-width: 485px;
-  margin: 0 auto;
-  margin-bottom: 30px;
-  margin-top: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 8px;
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+    background: hsl(240 10 40);
+    max-width: 485px;
+    margin: 0 auto;
+    margin-bottom: 30px;
+    margin-top: 10px;
 }
 
 #settings input {
-  margin-bottom: 0.25rem;
-  background: hsl(240 10 20);
-  color: inherit;
-  width: 100%;
+    margin-bottom: 0.25rem;
+    background: hsl(240 10 20);
+    color: inherit;
+    width: 100%;
 }
 
 input {
-  background: hsl(240, 5%, 15%);
-  border-radius: 4px;
-  border: none;
-  padding: 0.25rem;
-  /* width: 15px; */
+    background: hsl(240, 5%, 15%);
+    border-radius: 4px;
+    border: none;
+    padding: 0.25rem;
+    /* width: 15px; */
 }
 
 input[type="number"] {
-  -moz-appearance: textfield;
-  appearance: textfield;
-  margin: 0;
+    -moz-appearance: textfield;
+    appearance: textfield;
+    margin: 0;
 }
 
-input[type=number]::-webkit-inner-spin-button,
-input[type=number]::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
 }
 
 #score {
-  width: 45px;
-  text-align: center;
-  margin-bottom: 0.75rem;
+    width: 45px;
+    text-align: center;
+    margin-bottom: 0.75rem;
 }
 
 hr {
-  display: block;
-  height: 1px;
-  border: 0;
-  border-top: 1px solid #ccc;
-  margin: 1em 0;
-  padding: 0;
+    display: block;
+    height: 1px;
+    border: 0;
+    border-top: 1px solid #ccc;
+    margin: 1em 0;
+    padding: 0;
 }
 
 .settings-title {
-  text-align: center;
-  font-size: 1.5rem;
-  font-weight: 600;
-  margin-bottom: 1rem;
+    text-align: center;
+    font-size: 1.5rem;
+    font-weight: 600;
+    margin-bottom: 1rem;
 }

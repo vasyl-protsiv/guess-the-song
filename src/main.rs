@@ -316,20 +316,5 @@ pub mod cover_cache {
         fn get(&self, key: &str) -> Option<Bytes> {
             self.album_cover_cache.get(key).cloned()
         }
-
-        // async fn download_album_cover(
-        //     &mut self,
-        //     key: String,
-        //     func: impl AsyncFnOnce() -> anyhow::Result<Bytes>,
-        // ) -> anyhow::Result<Bytes> {
-        //     let file = match self.album_cover_cache.entry(key) {
-        //         Entry::Occupied(o) => o.into_mut(),
-        //         Entry::Vacant(v) => {
-        //             let file_value = func().await?;
-        //             v.insert(file_value)
-        //         }
-        //     };
-        //     Ok(file.clone())
-        // }
     }
 }

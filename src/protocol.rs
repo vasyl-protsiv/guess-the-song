@@ -78,9 +78,8 @@ pub struct CorrectAnswer {
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(tag = "state", content = "params", rename_all = "snake_case")]
-pub enum GameStateUpdate {
+pub enum GameStateParams {
     WaitingOnRoundStart {
-        round: usize,
         last_round_answer: Option<CorrectAnswer>,
     },
     Listening {
@@ -93,6 +92,13 @@ pub enum GameStateUpdate {
         total_duration_ms: i64,
     },
     WaitingOnCorrectAnswer,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct GameStateUpdate {
+    #[serde(flatten)]
+    pub params: GameStateParams,
+    pub round: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
