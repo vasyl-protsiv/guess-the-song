@@ -1,9 +1,11 @@
 use axum::{
     Router,
+    body::Body,
     extract::{
         ConnectInfo, Path, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
+    http::{HeaderValue, StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
     routing::get,
 };
@@ -13,17 +15,13 @@ use librespot::oauth::OAuthClientBuilder;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tower_http::services::ServeDir;
-use tracing::warn;
+use tracing::{info, warn};
 
+pub mod audio;
+pub mod cover_cache;
 pub mod game;
 pub mod protocol;
-
-#[derive(Debug, Deserialize, Serialize)]
-struct TokenResponse {
-    access_token: String,
-    token_type: String,
-    expires_in: i64,
-}
+pub mod spotify;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct SpotifySecrets {
@@ -130,7 +128,7 @@ async fn ws_handler(
     State(state): State<AppState>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
 ) -> impl IntoResponse {
-    tracing::info!(%remote, "ws connected");
+    info!(%remote, "ws connected");
     ws.on_upgrade(async move |socket| handle_ws_connection(socket, state.game).await.unwrap())
 }
 
@@ -138,11 +136,14 @@ async fn album_cover_handler(
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> impl IntoResponse {
-    tracing::info!(key, "Album cover requested");
+    info!(key, "Album cover requested");
     if let Some(bytes) = state.cover_cache.get(key).await {
-        return bytes.into_response();
+        let mut res = Body::from(bytes).into_response();
+        res.headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("image/png"));
+        return res;
     }
-    axum::http::StatusCode::NOT_FOUND.into_response()
+    StatusCode::NOT_FOUND.into_response()
 }
 
 #[derive(Clone)]
@@ -182,8 +183,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let cover_cache = cover_cache::CoverCacheHandle::new();
-    let spotify_provider =
-        game::spotify::SpotifyProvider::new(oauth_token, cover_cache.clone()).await?;
+    let spotify_provider = spotify::SpotifyProvider::new(oauth_token, cover_cache.clone()).await?;
     let game = game::GameHandle::new(spotify_provider);
 
     let state = AppState { game, cover_cache };
@@ -203,118 +203,4 @@ async fn main() -> anyhow::Result<()> {
     .unwrap();
 
     Ok(())
-}
-
-pub mod cover_cache {
-    use std::collections::HashMap;
-
-    use axum::body::Bytes;
-    use librespot::core::{FileId, Session};
-    use tokio::sync::{mpsc, oneshot};
-
-    #[derive(Clone)]
-    pub struct CoverCacheHandle {
-        sender: mpsc::Sender<CoverCacheMessage>,
-    }
-
-    impl CoverCacheHandle {
-        pub fn new() -> Self {
-            let (sender, receiver) = tokio::sync::mpsc::channel(8);
-            let cache = CoverCache {
-                album_cover_cache: HashMap::new(),
-                receiver,
-            };
-            tokio::spawn(start_cache(cache));
-
-            Self { sender }
-        }
-
-        pub async fn store_spotify(
-            &self,
-            key: String,
-            file_id: FileId,
-            session: Session,
-        ) -> anyhow::Result<()> {
-            self.sender
-                .send(CoverCacheMessage::StoreSpotify {
-                    key,
-                    session,
-                    file_id,
-                })
-                .await?;
-            Ok(())
-        }
-
-        pub async fn get(&self, key: String) -> Option<Bytes> {
-            let (tx, rx) = oneshot::channel();
-            self.sender
-                .send(CoverCacheMessage::Get {
-                    key,
-                    respond_to: tx,
-                })
-                .await
-                .ok()?;
-            rx.await.ok()?
-        }
-    }
-
-    enum CoverCacheMessage {
-        StoreSpotify {
-            key: String,
-            session: Session,
-            file_id: FileId,
-        },
-        Get {
-            key: String,
-            respond_to: oneshot::Sender<Option<Bytes>>,
-        },
-    }
-
-    struct CoverCache {
-        album_cover_cache: HashMap<String, Bytes>,
-        receiver: mpsc::Receiver<CoverCacheMessage>,
-    }
-
-    async fn start_cache(mut cache: CoverCache) {
-        while let Some(message) = cache.receiver.recv().await {
-            match message {
-                CoverCacheMessage::StoreSpotify {
-                    key,
-                    session,
-                    file_id,
-                } => {
-                    cache
-                        .download_spotify_album_cover(key, file_id, session)
-                        .await
-                }
-                CoverCacheMessage::Get { key, respond_to } => {
-                    respond_to.send(cache.get(&key)).ok();
-                }
-            }
-        }
-    }
-
-    impl CoverCache {
-        async fn download_spotify_album_cover(
-            &mut self,
-            key: String,
-            image_id: FileId,
-            session: Session,
-        ) {
-            tracing::info!(key, ?image_id, "Downloading album cover from spotify");
-            if let std::collections::hash_map::Entry::Vacant(e) = self.album_cover_cache.entry(key)
-            {
-                match session.spclient().get_image(&image_id).await {
-                    Ok(image) => {
-                        e.insert(image);
-                    }
-                    Err(e) => tracing::error!(?e, "Failed to download spotify album cover"),
-                }
-            }
-        }
-
-        fn get(&self, key: &str) -> Option<Bytes> {
-            self.album_cover_cache.get(key).cloned()
-        }
-    }
 }

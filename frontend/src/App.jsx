@@ -574,8 +574,8 @@ function Game({ username, onLogout }) {
             <h1>Round {gameState.round}</h1>
             <h2>
               {gameState.params.player === username
-                ? "You are guessing!"
-                : `${gameState.params.player} is guessing...`}
+                ? "You are guessing"
+                : `${gameState.params.player} is guessing`}
             </h2>
             {gameState.params.player === username ? (
               <RadialProgressBar
@@ -609,6 +609,9 @@ function Game({ username, onLogout }) {
               startTime={startTime}
               totalDuration={gameState.params.total_duration_ms}
             />
+            <div className="buzz-time">
+              Buzzed after {gameState.params.time_to_buzz_ms / 1000}s
+            </div>
           </div>
         )}
 
