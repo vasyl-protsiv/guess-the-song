@@ -8,24 +8,9 @@ pub struct Join {
 }
 
 #[derive(Deserialize, Debug)]
-pub struct Buzz;
-
-#[derive(Deserialize, Debug)]
 pub struct SubmitScore {
     pub score: f32,
 }
-
-#[derive(Deserialize, Debug)]
-pub struct PlayerGuessed;
-
-#[derive(Deserialize, Debug)]
-pub struct StartRound;
-
-#[derive(Deserialize, Debug)]
-pub struct RequestReplay;
-
-#[derive(Deserialize, Debug)]
-pub struct ShowAnswer;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct GameSettings {
@@ -40,12 +25,12 @@ pub struct GameSettings {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerBoundPacket {
     Join(Join),
-    Buzz(Buzz),
+    Buzz,
     SubmitScore(SubmitScore),
-    StartRound(StartRound),
-    PlayerGuessed(PlayerGuessed),
-    RequestReplay(RequestReplay),
-    ShowAnswer(ShowAnswer),
+    StartRound,
+    PlayerGuessed,
+    RequestReplay,
+    ShowAnswer,
     UpdateSettings(GameSettings),
 }
 

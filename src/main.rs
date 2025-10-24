@@ -95,21 +95,19 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
                         join.username, username
                     );
                 }
-                protocol::ServerBoundPacket::Buzz(_) => game.buzz(username.clone()).await?,
+                protocol::ServerBoundPacket::Buzz => game.buzz(username.clone()).await?,
                 protocol::ServerBoundPacket::SubmitScore(submit_score) => {
                     game.submit_score(username.clone(), submit_score.score)
                         .await?
                 }
-                protocol::ServerBoundPacket::StartRound(_) => {
+                protocol::ServerBoundPacket::StartRound => {
                     game.start_round(username.clone()).await?
                 }
-                protocol::ServerBoundPacket::PlayerGuessed(_) => {
+                protocol::ServerBoundPacket::PlayerGuessed => {
                     game.end_guess(username.clone()).await?
                 }
-                protocol::ServerBoundPacket::RequestReplay(_) => {
-                    game.replay(username.clone()).await?
-                }
-                protocol::ServerBoundPacket::ShowAnswer(_) => {
+                protocol::ServerBoundPacket::RequestReplay => game.replay(username.clone()).await?,
+                protocol::ServerBoundPacket::ShowAnswer => {
                     game.show_answer(username.clone()).await?
                 }
                 protocol::ServerBoundPacket::UpdateSettings(game_settings) => {
