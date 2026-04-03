@@ -50,6 +50,12 @@ impl CoverCacheHandle {
     }
 }
 
+impl Default for CoverCacheHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 enum CoverCacheMessage {
     StoreSpotify {
         key: String,

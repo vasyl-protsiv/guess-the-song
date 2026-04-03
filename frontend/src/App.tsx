@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 import "./App.css";
+import playIcon from "../../media/play.svg";
+import pauseIcon from "../../media/pause.svg";
 
 export interface Join {
   username: string;
@@ -10,11 +12,13 @@ export interface SubmitScore {
 }
 export interface GameSettings {
   playlist_url: string;
-  listening_duration_ms: number;
-  guessing_duration_ms: number;
+  listening_duration: number;
+  guessing_duration: number;
   speed: number;
   reverse: boolean;
 }
+
+type PlaybackCommand = "play" | "pause" | { seek: number };
 
 export type ServerBoundPacket =
   | { type: "join"; data: Join }
@@ -24,7 +28,8 @@ export type ServerBoundPacket =
   | { type: "player_guessed" }
   | { type: "request_replay" }
   | { type: "show_answer" }
-  | { type: "update_settings"; data: GameSettings };
+  | { type: "update_settings"; data: GameSettings }
+  | { type: "playback_command"; data: PlaybackCommand };
 
 export interface PlayerUpdate {
   scores?: Array<[number, number]>;
@@ -38,6 +43,9 @@ export interface CorrectAnswer {
   name: string;
   artist: string;
   album_cover_url?: string;
+  segment_start: number;
+  segment_duration: number;
+  track_duration: number;
 }
 
 export type GameStateParams =
@@ -47,15 +55,15 @@ export type GameStateParams =
     }
   | {
       state: "listening";
-      params: { time_remaining_ms: number; total_duration_ms: number };
+      params: { time_remaining: number; total_duration: number };
     }
   | {
       state: "guessing";
       params: {
         player: string;
-        time_remaining_ms: number;
-        total_duration_ms: number;
-        time_to_buzz_ms: number;
+        time_remaining: number;
+        total_duration: number;
+        time_to_buzz: number;
       };
     }
   | { state: "waiting_on_correct_answer" };
@@ -64,10 +72,15 @@ export type GameStateUpdate = GameStateParams & {
   round: number;
 };
 
+export type PlaybackState =
+  | { state: "playing"; position: number }
+  | { state: "paused"; position: number };
+
 export type ClientBoundPacket =
   | { type: "update_players"; data: UpdatePlayers }
   | { type: "update_game_state"; data: GameStateUpdate }
-  | { type: "update_settings"; data: GameSettings };
+  | { type: "update_settings"; data: GameSettings }
+  | { type: "playback_state"; data: PlaybackState };
 
 export interface PlayerScore {
   name: string;
@@ -87,8 +100,7 @@ function ScoreRow({ player }: { player: PlayerScore }) {
   const formattedLast = last === 0 ? "—" : `${last > 0 ? "+" : ""}${last}`;
   const lastClass =
     last === 0 ? "last-zero" : last > 0 ? "last-up" : "last-down";
-  const status =
-    state === "offline" ? "⚠︎" : state === "confirmed" ? "✔" : "";
+  const status = state === "offline" ? "⚠︎" : state === "confirmed" ? "✔" : "";
 
   return (
     <div className="score-row">
@@ -174,7 +186,7 @@ function RadialProgressBar({
   children: ReactNode;
 }) {
   const [progress, setProgress] = useState(
-    (performance.now() - startTime) / totalDuration,
+    (performance.now() / 1000 - startTime) / totalDuration,
   );
   const requestRef = useRef<number>(null);
 
@@ -186,12 +198,12 @@ function RadialProgressBar({
 
   useEffect(() => {
     function step(timestamp: number) {
-      const diff = timestamp - startTime;
+      const diff = timestamp / 1000 - startTime;
       if (diff >= totalDuration) {
         setProgress(1.0);
         return;
       }
-      setProgress((timestamp - startTime) / totalDuration);
+      setProgress((timestamp / 1000 - startTime) / totalDuration);
       requestRef.current = requestAnimationFrame(step);
     }
 
@@ -253,24 +265,24 @@ function RemainingTime({
   totalDuration: number;
 }) {
   const [timeRemaining, setTimeRemaining] = useState(
-    totalDuration + startTime - performance.now(),
+    totalDuration + startTime - performance.now() / 1000,
   );
 
-  const formatTime = (ms: number) => {
-    return Math.max(0, ms / 1000).toFixed(1);
+  const formatTime = (secs: number) => {
+    return Math.max(0, secs).toFixed(1);
   };
 
   const requestRef = useRef<number>(null);
 
   useEffect(() => {
     function step(timestamp: number) {
-      const diff = timestamp - startTime;
+      const diff = timestamp / 1000 - startTime;
       if (diff >= totalDuration) {
         setTimeRemaining(0.0);
         return;
       }
 
-      setTimeRemaining(totalDuration + startTime - timestamp);
+      setTimeRemaining(totalDuration + startTime - timestamp / 1000);
       requestRef.current = requestAnimationFrame(step);
     }
     requestRef.current = requestAnimationFrame(step);
@@ -381,8 +393,8 @@ function SettingsDialog({
 
   useEffect(() => {
     setPlaylist(settings.playlist_url);
-    setListeningDuration(settings.listening_duration_ms / 1000);
-    setGuessingDuration(settings.guessing_duration_ms / 1000);
+    setListeningDuration(settings.listening_duration);
+    setGuessingDuration(settings.guessing_duration);
     setSpeed(settings.speed);
     setReverse(settings.reverse);
   }, [settings]);
@@ -394,8 +406,8 @@ function SettingsDialog({
     e.preventDefault();
     onSubmit({
       playlist_url: playlist,
-      listening_duration_ms: listeningDuration! * 1000,
-      guessing_duration_ms: guessingDuration! * 1000,
+      listening_duration: listeningDuration!,
+      guessing_duration: guessingDuration!,
       speed: speed!,
       reverse,
     });
@@ -483,6 +495,146 @@ function SettingsDialog({
   );
 }
 
+interface AudioPlayerProps {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  sendCommand: (state: PlaybackCommand) => void;
+  highlightStart?: number;
+  highlightEnd?: number;
+}
+
+export function AudioPlayer({
+  currentTime,
+  duration,
+  isPlaying,
+  sendCommand,
+  highlightStart,
+  highlightEnd,
+}: AudioPlayerProps) {
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
+
+  const [progressPercent, setProgressPercent] = useState(
+    ((performance.now() / 1000 - currentTime) / duration) * 100,
+  );
+  // const progressPercent = (currentTime / duration) * 100;
+  const highlightStartPercent =
+    highlightStart !== undefined ? (highlightStart / duration) * 100 : 0;
+  const highlightEndPercent =
+    highlightEnd !== undefined ? (highlightEnd / duration) * 100 : 0;
+
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
+
+  const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const percent = (e.clientX - rect.left) / rect.width;
+    const newTime = percent * duration;
+    console.log("Seek to:", newTime);
+    sendCommand({ seek: newTime });
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const percent = (e.clientX - rect.left) / rect.width;
+    setHoverTime(percent * duration);
+  };
+
+  const handleMouseLeave = () => {
+    setHoverTime(null);
+  };
+
+  const requestRef = useRef<number>(null);
+
+  console.log("component", currentTime, duration, isPlaying);
+  useEffect(() => {
+    console.log("use effect", currentTime, duration, isPlaying);
+    function step(timestamp: number) {
+      console.log("step", timestamp, currentTime, duration, isPlaying);
+      if (!isPlaying) {
+        setProgressPercent((currentTime / duration) * 100);
+        return;
+      }
+      const diff = timestamp / 1000 - currentTime;
+      if (diff >= duration) {
+        setProgressPercent(100);
+        return;
+      }
+
+      setProgressPercent((diff / duration) * 100);
+      // setTimeRemaining(totalDuration + startTime - timestamp);
+      requestRef.current = requestAnimationFrame(step);
+    }
+    requestRef.current = requestAnimationFrame(step);
+    return () => {
+      if (requestRef.current) {
+        cancelAnimationFrame(requestRef.current);
+      }
+    };
+  }, [currentTime, duration, isPlaying]);
+
+  return (
+    <div className="ap-container">
+      {/* Play/Pause Button */}
+      <div className="ap-play-wrap">
+        <button
+          onClick={
+            isPlaying ? () => sendCommand("pause") : () => sendCommand("play")
+          }
+          className="ap-play-button"
+        >
+          {isPlaying ? <img src={pauseIcon} /> : <img src={playIcon} />}
+        </button>
+      </div>
+
+      {/* Progress Bar */}
+      <div
+        className="ap-progress-wrap"
+        onClick={handleProgressClick}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
+      >
+        {/* Background track (light gray, thin) */}
+        <div className="ap-track-bg" />
+
+        {/* Played part (dark gray, thin) */}
+        <div className="ap-played" style={{ width: `${progressPercent}%` }} />
+
+        {/* Highlight Range (yellow, thin, overlaps background) */}
+        {highlightStart !== undefined && highlightEnd !== undefined && (
+          <div
+            className="ap-highlight"
+            style={{
+              left: `${highlightStartPercent}%`,
+              right: `${100 - highlightEndPercent}%`,
+            }}
+          />
+        )}
+
+        {/* Current Position Indicator (large round circle, overlaps progress bar) */}
+        <div className="ap-thumb" style={{ left: `${progressPercent}%` }} />
+
+        {/* Hover Indicator */}
+        {hoverTime !== null && (
+          <div
+            className="ap-hover-dot"
+            style={{ left: `${(hoverTime / duration) * 100}%` }}
+          />
+        )}
+      </div>
+
+      {/* Time Display */}
+      <div className="ap-time">
+        <span>{formatTime((progressPercent * duration) / 100)}</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+    </div>
+  );
+}
+
 function Game({
   username,
   onLogout,
@@ -492,8 +644,14 @@ function Game({
 }) {
   const [gameState, setGameState] = useState<GameStateUpdate | null>(null);
   const [players, setPlayers] = useState<Map<string, PlayerState>>(new Map());
-  const [startTime, setStartTime] = useState<number>(performance.now());
+  const [startTime, setStartTime] = useState<number>(performance.now() / 1000);
   const [settings, setSettings] = useState<GameSettings | null>(null);
+  const [playbackState, setPlaybackState] = useState<PlaybackState | null>(
+    null,
+  );
+  const [playbackStartTime, setPlaybackStartTime] = useState<number | null>(
+    null,
+  );
 
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -518,15 +676,23 @@ function Game({
           packet.data.state === "listening"
         ) {
           setStartTime(
-            performance.now() -
-              packet.data.params.total_duration_ms +
-              packet.data.params.time_remaining_ms,
+            performance.now() / 1000 -
+              packet.data.params.total_duration +
+              packet.data.params.time_remaining,
           );
         }
         break;
 
       case "update_settings":
         setSettings(packet.data);
+        break;
+
+      case "playback_state":
+        console.log("new state", packet.data);
+        setPlaybackState(packet.data);
+        setPlaybackStartTime(
+          packet.data.state === "playing" ? performance.now() / 1000 : null,
+        );
         break;
     }
   };
@@ -576,7 +742,7 @@ function Game({
   };
 
   const handlePlayerGuessed = () => {
-    if (performance.now() - startTime > 500) {
+    if (performance.now() / 1000 - startTime > 0.5) {
       sendMessage({ type: "player_guessed" });
     }
   };
@@ -633,6 +799,31 @@ function Game({
                 <div className="artist-name">
                   {gameState.params.last_round_answer.artist}
                 </div>
+                <div>
+                  {playbackState !== null && (
+                    <AudioPlayer
+                      currentTime={
+                        +(playbackStartTime
+                          ? playbackStartTime - playbackState.position
+                          : playbackState.position)
+                      }
+                      duration={
+                        gameState.params.last_round_answer.track_duration
+                      }
+                      isPlaying={playbackState.state === "playing"}
+                      sendCommand={(state) => {
+                        sendMessage({ type: "playback_command", data: state });
+                      }}
+                      highlightStart={
+                        gameState.params.last_round_answer.segment_start
+                      }
+                      highlightEnd={
+                        gameState.params.last_round_answer.segment_start +
+                        gameState.params.last_round_answer.segment_duration
+                      }
+                    />
+                  )}
+                </div>
                 <hr />
                 <ScoreSelector
                   handleSubmitScore={(score) =>
@@ -682,7 +873,7 @@ function Game({
             <h2>Listen to the song</h2>
             <RadialProgressBar
               startTime={startTime}
-              totalDuration={gameState.params.total_duration_ms}
+              totalDuration={gameState.params.total_duration}
             >
               <button
                 className="inside-radial-progress-bar"
@@ -694,7 +885,7 @@ function Game({
             </RadialProgressBar>
             <RemainingTime
               startTime={startTime}
-              totalDuration={gameState.params.total_duration_ms}
+              totalDuration={gameState.params.total_duration}
             />
           </div>
         )}
@@ -709,7 +900,7 @@ function Game({
             </h2>
             <RadialProgressBar
               startTime={startTime}
-              totalDuration={gameState.params.total_duration_ms}
+              totalDuration={gameState.params.total_duration}
             >
               {gameState.params.player === username ? (
                 <button
@@ -732,10 +923,10 @@ function Game({
             </RadialProgressBar>
             <RemainingTime
               startTime={startTime}
-              totalDuration={gameState.params.total_duration_ms}
+              totalDuration={gameState.params.total_duration}
             />
             <div className="buzz-time">
-              Buzzed after {gameState.params.time_to_buzz_ms / 1000}s
+              Buzzed after {gameState.params.time_to_buzz.toFixed(3)}
             </div>
           </div>
         )}
@@ -814,7 +1005,7 @@ function App() {
 
   return (
     <div className="app">
-      <Game username={username} onLogout={() => setUsername(null)} />;
+      <Game username={username} onLogout={() => setUsername(null)} />
     </div>
   );
 }

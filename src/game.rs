@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
+use crate::audio::{AudioThread, PlaybackState, StreamCommand};
 use crate::protocol;
+use crate::protocol::ClientBoundPacket;
 use crate::spotify;
 
 #[derive(Default)]
@@ -13,7 +16,11 @@ pub struct Player {
 
 #[derive(Debug)]
 pub enum GameState {
-    WaitingOnRoundStart,
+    WaitingOnRoundStart {
+        playback: Option<PlaybackState>,
+        stream_cmd: Option<tokio::sync::mpsc::UnboundedSender<StreamCommand>>,
+        stream_event: Option<tokio::sync::mpsc::UnboundedReceiver<PlaybackState>>,
+    },
     Listening {
         started: tokio::time::Instant,
         deadline: tokio::time::Instant,
@@ -44,6 +51,9 @@ enum GameEvent {
     UpdateSettings {
         settings: protocol::GameSettings,
     },
+    PlayerCommand {
+        command: protocol::PlaybackCommand,
+    },
 }
 
 struct Game {
@@ -55,6 +65,7 @@ struct Game {
     buzzed_players: HashSet<String>,
     provider: spotify::SpotifyProvider,
     settings: protocol::GameSettings,
+    audio_thread: AudioThread,
 }
 
 #[derive(Clone)]
@@ -63,10 +74,14 @@ pub struct GameHandle {
 }
 
 impl GameHandle {
-    pub fn new(provider: spotify::SpotifyProvider) -> Self {
+    pub fn new(provider: spotify::SpotifyProvider, audio_thread: AudioThread) -> Self {
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
         let game = Game {
-            state: GameState::WaitingOnRoundStart,
+            state: GameState::WaitingOnRoundStart {
+                playback: None,
+                stream_cmd: None,
+                stream_event: None,
+            },
             receiver,
             players: Vec::new(),
             rounds: Vec::new(),
@@ -75,11 +90,12 @@ impl GameHandle {
             buzzed_players: HashSet::new(),
             settings: protocol::GameSettings {
                 playlist_url: "spotify:playlist:37i9dQZF1DX1rVvRgjX59F".into(),
-                listening_duration_ms: 10000,
-                guessing_duration_ms: 10000,
+                listening_duration: 10.0,
+                guessing_duration: 10.0,
                 reverse: false,
                 speed: 1.0,
             },
+            audio_thread,
         };
         tokio::spawn(run_game_loop(game));
 
@@ -146,13 +162,24 @@ impl GameHandle {
             .await?;
         Ok(())
     }
+
+    pub async fn process_player_command(
+        &self,
+        player: String,
+        command: protocol::PlaybackCommand,
+    ) -> anyhow::Result<()> {
+        self.sender
+            .send((GameEvent::PlayerCommand { command }, player))
+            .await?;
+        Ok(())
+    }
 }
 
 async fn run_game_loop(mut game: Game) {
     loop {
-        match game.state {
+        match &mut game.state {
             GameState::Listening { deadline, .. } | GameState::Guessing { deadline, .. } => {
-                match tokio::time::timeout_at(deadline, game.receiver.recv()).await {
+                match tokio::time::timeout_at(*deadline, game.receiver.recv()).await {
                     Ok(Some((event, player))) => {
                         game.handle_event(event, player).await.unwrap();
                     }
@@ -163,6 +190,43 @@ async fn run_game_loop(mut game: Game) {
                         _ => unreachable!(),
                     },
                 };
+            }
+
+            GameState::WaitingOnRoundStart {
+                playback,
+                stream_event,
+                ..
+            } => {
+                if let Some(stream_event_rx) = stream_event {
+                    tokio::select! {
+                        Some(state) = stream_event_rx.recv() => {
+                            tracing::warn!("new state {:?} old state {:?}", state, playback);
+                            let packet = match state {
+                                PlaybackState::Paused { position } => ClientBoundPacket::PlaybackState {
+                                    state: protocol::PlaybackState::Paused,
+                                    position,
+                                },
+                                PlaybackState::Playing {
+                                    start_position,
+                                    started_at,
+                                } => ClientBoundPacket::PlaybackState {
+                                    state: protocol::PlaybackState::Playing,
+                                    position: start_position
+                                        + tokio::time::Instant::now()
+                                            .duration_since(started_at)
+                                            .as_secs_f32(),
+                                },
+                            };
+                            *playback = Some(state);
+                            game.broadcast_packet(packet).await;
+                        },
+                        Some((event, player)) = game.receiver.recv() => {
+                            game.handle_event(event, player).await.unwrap();
+                        }
+                    };
+                } else if let Some((event, player)) = game.receiver.recv().await {
+                    game.handle_event(event, player).await.unwrap();
+                }
             }
             _ => {
                 if let Some((event, player)) = game.receiver.recv().await {
@@ -175,7 +239,7 @@ async fn run_game_loop(mut game: Game) {
 
 impl Game {
     async fn on_listening_finished(&mut self) {
-        self.provider.pause().await.unwrap();
+        self.audio_thread.pause().unwrap();
         self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
             protocol::GameStateUpdate {
                 params: protocol::GameStateParams::WaitingOnCorrectAnswer,
@@ -188,8 +252,7 @@ impl Game {
 
     async fn on_guessing_finished(&mut self) {
         if let Some((player, buzzed_at)) = self.buzz_queue.pop_front() {
-            let duration =
-                tokio::time::Duration::from_millis(self.settings.guessing_duration_ms as u64);
+            let duration = tokio::time::Duration::from_secs_f32(self.settings.guessing_duration);
             let started = tokio::time::Instant::now();
             let deadline = started + duration;
             let time_to_buzz = self
@@ -202,9 +265,9 @@ impl Game {
                 protocol::GameStateUpdate {
                     params: protocol::GameStateParams::Guessing {
                         player: player.clone(),
-                        time_remaining_ms: duration.as_millis() as i64,
-                        total_duration_ms: duration.as_millis() as i64,
-                        time_to_buzz_ms: time_to_buzz.as_millis() as i64,
+                        time_remaining: duration.as_secs_f32(),
+                        total_duration: duration.as_secs_f32(),
+                        time_to_buzz: time_to_buzz.as_secs_f32(),
                     },
                     round: self.rounds.len(),
                 },
@@ -230,22 +293,25 @@ impl Game {
 
     fn client_game_state(&self) -> protocol::GameStateUpdate {
         let params = match &self.state {
-            GameState::WaitingOnRoundStart => {
+            GameState::WaitingOnRoundStart { .. } => {
                 protocol::GameStateParams::WaitingOnRoundStart {
                     last_round_answer: self.rounds.iter().last().map(|round| {
                         protocol::CorrectAnswer {
                             name: round.name(),
                             artist: round.artist(),
                             album_cover_url: round.album_cover_url(),
+                            segment_start: round.start_ts(),
+                            segment_duration: round.duration(),
+                            track_duration: round.track_duration(),
                         }
                     }),
                 }
             }
             GameState::Listening { deadline, started } => protocol::GameStateParams::Listening {
-                time_remaining_ms: deadline
+                time_remaining: deadline
                     .duration_since(tokio::time::Instant::now())
-                    .as_millis() as i64,
-                total_duration_ms: deadline.duration_since(*started).as_millis() as i64,
+                    .as_secs_f32(),
+                total_duration: deadline.duration_since(*started).as_secs_f32(),
             },
             GameState::Guessing {
                 player,
@@ -254,11 +320,11 @@ impl Game {
                 buzzed_at,
             } => protocol::GameStateParams::Guessing {
                 player: player.clone(),
-                time_remaining_ms: deadline
+                time_remaining: deadline
                     .duration_since(tokio::time::Instant::now())
-                    .as_millis() as i64,
-                total_duration_ms: deadline.duration_since(*started).as_millis() as i64,
-                time_to_buzz_ms: buzzed_at.as_millis() as i64,
+                    .as_secs_f32(),
+                total_duration: deadline.duration_since(*started).as_secs_f32(),
+                time_to_buzz: buzzed_at.as_secs_f32(),
             },
             GameState::WaitingOnCorrectAnswer => protocol::GameStateParams::WaitingOnCorrectAnswer,
         };
@@ -270,21 +336,21 @@ impl Game {
     }
 
     async fn handle_event(&mut self, event: GameEvent, username: String) -> anyhow::Result<()> {
-        tracing::info!(?event, ?username, "Precessing game event");
-        match (&self.state, event) {
+        tracing::info!(?event, ?username, "Processing game event");
+        match (&mut self.state, event) {
             (_, GameEvent::PlayerJoined { sender }) => {
                 self.handle_player_joined(username, sender).await;
             }
             (_, GameEvent::PlayerDisconnected) => {
                 self.handle_player_disconnected(username).await;
             }
-            (GameState::WaitingOnRoundStart, GameEvent::SubmitScore { score }) => {
+            (GameState::WaitingOnRoundStart { .. }, GameEvent::SubmitScore { score }) => {
                 self.handle_submit_score(username, score).await;
             }
-            (GameState::WaitingOnRoundStart, GameEvent::StartRound) => {
+            (GameState::WaitingOnRoundStart { .. }, GameEvent::StartRound) => {
                 self.handle_start_round(username).await;
             }
-            (GameState::WaitingOnRoundStart, GameEvent::UpdateSettings { settings }) => {
+            (GameState::WaitingOnRoundStart { .. }, GameEvent::UpdateSettings { settings }) => {
                 self.handle_setting_update(settings).await;
             }
             (GameState::Listening { .. }, GameEvent::Buzz) => {
@@ -292,9 +358,9 @@ impl Game {
                     self.buzz_queue
                         .push_back((username, std::time::Instant::now()));
                 }
-                self.provider.pause().await?;
+                self.audio_thread.pause()?;
                 self.on_guessing_finished().await;
-                self.provider.play_buzz().await?;
+                self.audio_thread.play_buzz().await?;
             }
             (
                 GameState::Guessing {
@@ -325,6 +391,76 @@ impl Game {
             }
             (GameState::WaitingOnCorrectAnswer, GameEvent::ShowAnswer) => {
                 self.handle_show_answer(username).await;
+            }
+            (
+                GameState::WaitingOnRoundStart {
+                    playback,
+                    stream_cmd,
+                    stream_event,
+                },
+                GameEvent::PlayerCommand { command },
+            ) => {
+                let Some(playback) = playback else {
+                    tracing::warn!("Received player command before round start");
+                    return Ok(());
+                };
+                if let Some(round) = self.rounds.last() {
+                    match (playback, command) {
+                        (PlaybackState::Paused { position }, protocol::PlaybackCommand::Play) => {
+                            let (stream_cmd, stream_event) = if let Some(stream_cmd) =
+                                stream_cmd.take()
+                                && let Some(stream_event) = stream_event.take()
+                            {
+                                (stream_cmd, stream_event)
+                            } else {
+                                let stream = round.get_stream().await.unwrap();
+                                self.audio_thread.start_stream(Box::new(stream)).unwrap()
+                            };
+
+                            let position = *position;
+                            stream_cmd.send(StreamCommand::Seek(position)).unwrap();
+                            stream_cmd.send(StreamCommand::Play).unwrap();
+
+                            self.broadcast_packet(ClientBoundPacket::PlaybackState {
+                                state: protocol::PlaybackState::Playing,
+                                position,
+                            })
+                            .await;
+
+                            self.state = GameState::WaitingOnRoundStart {
+                                playback: Some(PlaybackState::Playing {
+                                    start_position: position,
+                                    started_at: tokio::time::Instant::now(),
+                                    // error: todo!(),
+                                }),
+                                stream_cmd: Some(stream_cmd),
+                                stream_event: Some(stream_event),
+                            };
+                        }
+                        (
+                            PlaybackState::Playing {
+                                ..
+                            },
+                            protocol::PlaybackCommand::Pause,
+                        ) => {
+                            if let Some(stream_cmd) = stream_cmd {
+                                stream_cmd.send(StreamCommand::Pause).unwrap();
+                            }
+                        }
+                        (_, protocol::PlaybackCommand::Seek(new_pos)) => {
+                            if let Some(stream_cmd) = stream_cmd {
+                                stream_cmd.send(StreamCommand::Seek(new_pos)).unwrap();
+                            }
+                        }
+                        (playing_state, command) => {
+                            tracing::warn!(
+                                "Received unexpected player command {:?} in state {:?}",
+                                command,
+                                playing_state
+                            );
+                        }
+                    }
+                }
             }
             (state, event) => tracing::warn!(?state, ?event, "Unexpected event for this state"),
         }
@@ -357,15 +493,31 @@ impl Game {
 
     async fn handle_replay(&mut self) -> Result<(), anyhow::Error> {
         let round = self.rounds.last().unwrap();
-        self.provider.replay(round).await?;
-        let duration = tokio::time::Duration::from_millis(round.duration() as u64);
+
+        let stream = round.get_stream().await.unwrap();
+        let settings = crate::audio::Settings {
+            playback_speed: self.settings.speed,
+            reverse: self.settings.reverse,
+        };
+
+        self.audio_thread
+            .play_stream(
+                Box::new(stream),
+                settings,
+                round.start_ts(),
+                round.duration(),
+            )
+            .await
+            .unwrap();
+
+        let duration = tokio::time::Duration::from_secs_f32(round.duration() / self.settings.speed);
         let started = tokio::time::Instant::now();
         let deadline = started + duration;
         self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
             protocol::GameStateUpdate {
                 params: protocol::GameStateParams::Listening {
-                    time_remaining_ms: duration.as_millis() as i64,
-                    total_duration_ms: duration.as_millis() as i64,
+                    time_remaining: duration.as_secs_f32(),
+                    total_duration: duration.as_secs_f32(),
                 },
                 round: self.rounds.len(),
             },
@@ -410,17 +562,32 @@ impl Game {
                             name: round.name(),
                             artist: round.artist(),
                             album_cover_url: round.album_cover_url(),
+                            segment_start: round.start_ts(),
+                            segment_duration: round.duration(),
+                            track_duration: round.track_duration(),
                         }),
                     },
                     round: self.rounds.len(),
                 },
             ))
             .await;
-            self.state = GameState::WaitingOnRoundStart;
+            self.state = GameState::WaitingOnRoundStart {
+                playback: Some(PlaybackState::Paused {
+                    position: round.start_ts(),
+                }),
+                stream_cmd: None,
+                stream_event: None,
+            };
+            self.broadcast_packet(ClientBoundPacket::PlaybackState {
+                state: protocol::PlaybackState::Paused,
+                position: round.start_ts(),
+            })
+            .await;
         }
     }
 
     async fn handle_start_round(&mut self, username: String) {
+        self.audio_thread.pause().unwrap();
         let player = self
             .players
             .iter_mut()
@@ -444,8 +611,39 @@ impl Game {
             .iter()
             .all(|p| p.confirmed || p.sender.is_none());
         if confirmed {
-            let round = self.provider.new_round(&self.settings).await.unwrap();
-            let duration = tokio::time::Duration::from_millis(round.duration() as u64);
+            let (round, stream) = loop {
+                let round = self.provider.new_round(&self.settings).await.unwrap();
+                let stream = round.get_stream().await;
+                if let Ok(stream) = stream {
+                    break (round, stream);
+                } else {
+                    tracing::warn!("error to get stream");
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                }
+            };
+
+            if let GameState::WaitingOnRoundStart { .. } = self.state {
+                self.state = GameState::WaitingOnRoundStart {
+                    playback: None,
+                    stream_cmd: None,
+                    stream_event: None,
+                };
+            };
+            let settings = crate::audio::Settings {
+                playback_speed: self.settings.speed,
+                reverse: self.settings.reverse,
+            };
+            self.audio_thread
+                .play_stream(
+                    Box::new(stream),
+                    settings,
+                    round.start_ts(),
+                    round.duration(),
+                )
+                .await
+                .unwrap();
+            let duration =
+                tokio::time::Duration::from_secs_f32(round.duration() / self.settings.speed);
             self.rounds.push(round);
             for player in &mut self.players {
                 player.scores.push(0.0);
@@ -459,8 +657,8 @@ impl Game {
             self.broadcast_packet(protocol::ClientBoundPacket::UpdateGameState(
                 protocol::GameStateUpdate {
                     params: protocol::GameStateParams::Listening {
-                        time_remaining_ms: duration.as_millis() as i64,
-                        total_duration_ms: duration.as_millis() as i64,
+                        time_remaining: duration.as_secs_f32(),
+                        total_duration: duration.as_secs_f32(),
                     },
                     round: self.rounds.len(),
                 },
@@ -490,33 +688,29 @@ impl Game {
                 );
             }
         }
-        if self.settings.guessing_duration_ms != settings.guessing_duration_ms {
-            self.settings.guessing_duration_ms = settings.guessing_duration_ms;
+        if self.settings.guessing_duration != settings.guessing_duration {
+            self.settings.guessing_duration = settings.guessing_duration;
             tracing::info!(
-                guessing_duration = settings.guessing_duration_ms,
+                guessing_duration = settings.guessing_duration,
                 "Guessing duration changed"
             );
             updated = true;
         }
-        if self.settings.listening_duration_ms != settings.listening_duration_ms {
-            self.settings.listening_duration_ms = settings.listening_duration_ms;
+        if self.settings.listening_duration != settings.listening_duration {
+            self.settings.listening_duration = settings.listening_duration;
             tracing::info!(
-                listening_duration = settings.listening_duration_ms,
+                listening_duration = settings.listening_duration,
                 "Listening duration changed"
             );
             updated = true;
         }
         if self.settings.speed != settings.speed {
             self.settings.speed = settings.speed;
-            self.provider
-                .set_playback_speed(self.settings.speed)
-                .unwrap();
             tracing::info!(playback_speed = settings.speed, "Playback speed changed");
             updated = true;
         }
         if self.settings.reverse != settings.reverse {
             self.settings.reverse = settings.reverse;
-            self.provider.set_reverse(self.settings.reverse).unwrap();
             tracing::info!(
                 playback_reverse = settings.reverse,
                 "Playback reverse changed"
@@ -613,6 +807,16 @@ impl Game {
             .await
             .inspect_err(|e| tracing::warn!(?e, "Failed to send packet to player {}", username))
             .ok();
+
+        if let GameState::WaitingOnRoundStart { .. } = self.state
+            && let Some(round) = self.rounds.last()
+        {
+            self.broadcast_packet(ClientBoundPacket::PlaybackState {
+                state: protocol::PlaybackState::Paused,
+                position: round.start_ts(),
+            })
+            .await;
+        }
     }
 
     async fn reset_confirmations(&mut self) {
@@ -659,10 +863,10 @@ impl Game {
 
     async fn broadcast_packet(&self, packet: protocol::ClientBoundPacket) {
         let futures = self.players.iter().map(|player| async {
-            if let Some(sender) = player.sender.as_ref() {
-                if let Err(e) = sender.send(packet.clone()).await {
-                    tracing::warn!(?e, "Failed to send packet to player {}", player.username);
-                }
+            if let Some(sender) = player.sender.as_ref()
+                && let Err(e) = sender.send(packet.clone()).await
+            {
+                tracing::warn!(?e, "Failed to send packet to player {}", player.username);
             }
         });
         futures::future::join_all(futures).await;

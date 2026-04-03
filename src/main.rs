@@ -114,6 +114,10 @@ async fn handle_ws_connection(socket: WebSocket, game: game::GameHandle) -> anyh
                     game.update_settings(username.clone(), game_settings)
                         .await?;
                 }
+                protocol::ServerBoundPacket::PlaybackCommand(player_command) => {
+                    game.process_player_command(username.clone(), player_command)
+                        .await?
+                }
             }
         }
     }
@@ -181,9 +185,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let cover_cache = cover_cache::CoverCacheHandle::new();
+    let audio_thread = audio::AudioThread::new()?;
     let spotify_provider = spotify::SpotifyProvider::new(oauth_token, cover_cache.clone()).await?;
-    let game = game::GameHandle::new(spotify_provider);
-
+    let game = game::GameHandle::new(spotify_provider, audio_thread);
     let state = AppState { game, cover_cache };
 
     let app = Router::new()

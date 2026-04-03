@@ -1,18 +1,15 @@
-use std::sync::Arc;
+use std::{
+    io::{self, Seek},
+    time::Duration,
+};
 
-use crate::{audio::AudioThread, cover_cache};
-use anyhow::Context;
+use crate::cover_cache;
+use anyhow::{Context, bail};
 use librespot::{
-    core::{Session, SessionConfig, SpotifyId, cache::Cache},
+    core::{Session, SessionConfig, SpotifyUri, cache::Cache},
     discovery::Credentials,
     metadata::{Album, Artist, Metadata, Playlist, Track},
     oauth::OAuthToken,
-    playback::{
-        audio_backend,
-        config::PlayerConfig,
-        mixer::NoOpVolume,
-        player::{Player, PlayerEvent},
-    },
 };
 use rand::{Rng, rng, seq::SliceRandom};
 use serde::{Deserialize, Serialize};
@@ -25,22 +22,21 @@ pub struct SpotifySecrets {
 }
 
 pub struct SpotifyProvider {
-    player: Arc<Player>,
     playlist: Playlist,
-    shuffle_order: Vec<SpotifyId>,
+    shuffle_order: Vec<SpotifyUri>,
     session: Session,
     cover_cache: cover_cache::CoverCacheHandle,
-    audio_thread: AudioThread,
 }
 
 pub struct Round {
     track: Track,
     /// Segment start timestamp in milliseconds
-    start_ts: i64,
+    start_ts: u32,
     /// Segment duration in milliseconds
-    duration: usize,
+    duration: u32,
     album_cover: String,
     started_at: std::time::Instant,
+    session: Session,
 }
 
 impl Round {
@@ -63,35 +59,26 @@ impl Round {
         Some(self.album_cover.clone())
     }
 
-    pub fn duration(&self) -> usize {
-        self.duration
+    pub fn duration(&self) -> f32 {
+        self.duration as f32 / 1000.0
     }
 
     pub fn started_at(&self) -> std::time::Instant {
         self.started_at
     }
-}
 
-struct SenderBackend {
-    handle: AudioThread,
-}
+    pub fn start_ts(&self) -> f32 {
+        self.start_ts as f32 / 1000.0
+    }
 
-impl audio_backend::Sink for SenderBackend {
-    fn write(
-        &mut self,
-        packet: librespot::playback::decoder::AudioPacket,
-        _converter: &mut librespot::playback::convert::Converter,
-    ) -> audio_backend::SinkResult<()> {
-        let samples = packet
-            .samples()
-            .unwrap()
-            .iter()
-            .map(|v| *v as f32)
-            .collect::<Vec<_>>();
-        tracing::debug!("Sink write {} samples", samples.len());
+    pub fn track_duration(&self) -> f32 {
+        self.track.duration as f32 / 1000.0
+    }
 
-        self.handle.spotify_push_samples(samples).unwrap();
-        Ok(())
+    pub async fn get_stream(
+        &self,
+    ) -> anyhow::Result<impl symphonia::core::io::MediaSource + use<>> {
+        get_stream(self.session.clone(), self.track.id.clone()).await
     }
 }
 
@@ -112,40 +99,15 @@ impl SpotifyProvider {
         let session = Session::new(SessionConfig::default(), Some(cache));
         session.connect(credentials, true).await?;
 
-        let audio_thread = AudioThread::new()?;
-        let audio_thread_clone = audio_thread.clone();
-        let player = Player::new(
-            PlayerConfig::default(),
-            session.clone(),
-            Box::new(NoOpVolume),
-            move || {
-                Box::new(SenderBackend {
-                    handle: audio_thread_clone,
-                })
-            },
-        );
-
-        let mut player_events = player.get_player_event_channel();
-        let audio_thread_clone = audio_thread.clone();
-        tokio::spawn(async move {
-            while let Some(event) = player_events.recv().await {
-                if let PlayerEvent::EndOfTrack { .. } = event {
-                    audio_thread_clone.spotify_flush_samples().unwrap();
-                }
-            }
-        });
-
         let playlist_uri = "spotify:playlist:37i9dQZF1DX1rVvRgjX59F";
-        let id = SpotifyId::from_uri(playlist_uri)?;
+        let id = SpotifyUri::from_uri(playlist_uri)?;
         let playlist = Playlist::get(&session, &id).await?;
 
         Ok(Self {
             playlist,
             session,
             cover_cache,
-            player,
             shuffle_order: Vec::new(),
-            audio_thread,
         })
     }
 
@@ -164,19 +126,7 @@ impl SpotifyProvider {
                 .connect(credentials, true)
                 .await
                 .context("While updating session")?;
-            self.player.set_session(self.session.clone());
             tracing::info!("New sesssion id: {}", self.session.session_id());
-        }
-        if self.player.is_invalid() {
-            panic!("player is invalid");
-            // tracing::warn!("Player is invalid. Trying to restart",);
-            // let backend = audio_backend::find(None).unwrap();
-            // self.player = Player::new(
-            //     PlayerConfig::default(),
-            //     self.session.clone(),
-            //     Box::new(NoOpVolume),
-            //     move || backend(None, AudioFormat::default()),
-            // );
         }
         Ok(())
     }
@@ -191,7 +141,7 @@ impl SpotifyProvider {
             playlist
         };
 
-        let id = SpotifyId::from_uri(uri)?;
+        let id = SpotifyUri::from_uri(uri)?;
         let playlist = Playlist::get(&self.session, &id).await?;
         self.playlist = playlist;
         self.shuffle_order = Vec::new();
@@ -208,14 +158,14 @@ impl SpotifyProvider {
             artist
         };
 
-        let id = SpotifyId::from_uri(uri)?;
+        let id = SpotifyUri::from_uri(uri)?;
         let artist = Artist::get(&self.session, &id).await?;
 
         let mut all_tracks = Vec::new();
 
         for album_id in artist.albums_current().chain(artist.singles_current()) {
             let album = Album::get(&self.session, album_id).await?;
-            let mut tracks = album.tracks().copied().collect();
+            let mut tracks = album.tracks().cloned().collect();
             all_tracks.append(&mut tracks);
         }
         all_tracks.shuffle(&mut rng());
@@ -231,12 +181,13 @@ impl SpotifyProvider {
         self.update_session().await?;
 
         if self.shuffle_order.is_empty() {
-            self.shuffle_order = self.playlist.tracks().copied().collect();
+            self.shuffle_order = self.playlist.tracks().cloned().collect();
             self.shuffle_order.shuffle(&mut rng());
         }
 
         let mut track = None;
         while let Some(track_id) = self.shuffle_order.pop() {
+            // let track_id = SpotifyUri::from_uri("spotify:track:60wTHSJ0PxxwZDiSLiFaQX").unwrap();
             track = Track::get(&self.session, &track_id).await.ok();
             let Some(t) = &track else {
                 continue;
@@ -265,69 +216,110 @@ impl SpotifyProvider {
             .await?;
 
         let real_segment_duration =
-            (settings.listening_duration_ms as f32 * settings.speed).ceil() as i32;
+            (settings.listening_duration * 1000.0 * settings.speed).ceil() as i32;
         let real_segment_duration = real_segment_duration.min(track.duration);
-        let start_ts = rng().random_range(0..=track.duration - real_segment_duration) as i64;
-        let duration = (real_segment_duration as f32 / settings.speed).floor() as i32;
-
-        self.audio_thread.set_duration(duration)?;
-        let mut play_event = self.audio_thread.sub_on_play_events();
-        self.player.load(track.id, true, start_ts as u32);
-        let duration = play_event
-            .recv()
-            .await
-            .context("while waiting on playback start")??;
+        let start_ts = rng().random_range(0..=track.duration - real_segment_duration) as u32;
 
         Ok(Round {
             track,
             start_ts,
-            duration,
+            duration: real_segment_duration as u32,
             album_cover: format!("/album_cover/{key}"),
             started_at: std::time::Instant::now(),
+            session: self.session.clone(),
         })
     }
 
-    pub async fn replay(&mut self, round: &Round) -> anyhow::Result<()> {
-        self.update_session().await?;
+}
 
-        let mut play_event = self.audio_thread.sub_on_play_events();
-        self.player
-            .load(round.track.id, true, round.start_ts as u32);
-        play_event
-            .recv()
-            .await
-            .context("while waiting on playback start")??;
+async fn get_stream(session: Session, track_uri: SpotifyUri) -> anyhow::Result<SpotifyOggSource> {
+    use librespot::audio::*;
+    use librespot::metadata::audio::*;
+    let audio_item = AudioItem::get_file(&session, track_uri.clone()).await?;
+    let SpotifyUri::Track { id: track_id } = track_uri else {
+        bail!("expected track uri");
+    };
+    let file_id = audio_item
+        .files
+        .get(&AudioFileFormat::OGG_VORBIS_160)
+        .ok_or_else(|| anyhow::anyhow!("too bad"))?;
 
-        Ok(())
+    let encrypted_file = AudioFile::open(&session, *file_id, 160 * 1024 / 8).await?;
+
+    tracing::info!("got encrypted file");
+    let mut audio_key = None;
+    const RETRIES_COUNT: u32 = 5;
+    for attempt in 1..=RETRIES_COUNT {
+        match session.audio_key().request(track_id, *file_id).await {
+            Ok(key) => {
+                tracing::info!("got audio key");
+                audio_key = Some(key);
+                break;
+            }
+            Err(e) => {
+                tracing::warn!("Attempt {}: Failed to get audio key: {}", attempt, e);
+                if attempt != RETRIES_COUNT {
+                    tokio::time::sleep(Duration::from_secs_f32(2.0)).await;
+                }
+            }
+        };
+    }
+    if audio_key.is_none() {
+        tracing::error!("Failed to get audio key");
+    }
+    let bytes = encrypted_file.get_stream_loader_controller().unwrap().len();
+    let mut decrypted_file = AudioDecrypt::new(audio_key, encrypted_file);
+    tracing::info!("got decrypted file");
+    assert_eq!(
+        decrypted_file.seek(std::io::SeekFrom::Start(SPOTIFY_OGG_HEADER_END))?,
+        SPOTIFY_OGG_HEADER_END
+    );
+    Ok(SpotifyOggSource {
+        inner: decrypted_file,
+        bytes: bytes as u64 - SPOTIFY_OGG_HEADER_END,
+    })
+}
+
+struct SpotifyOggSource {
+    inner: librespot::audio::AudioDecrypt<librespot::audio::AudioFile>,
+    bytes: u64,
+}
+const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
+
+impl io::Read for SpotifyOggSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl io::Seek for SpotifyOggSource {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        tracing::info!(pos = ?pos, "Seeking");
+        let new_inner_pos = match pos {
+            io::SeekFrom::Start(n) => self.inner.seek(io::SeekFrom::Start(
+                n.saturating_add(SPOTIFY_OGG_HEADER_END),
+            ))?,
+            io::SeekFrom::Current(n) => self.inner.seek(io::SeekFrom::Current(n))?,
+            io::SeekFrom::End(n) => self.inner.seek(io::SeekFrom::End(n))?,
+        };
+
+        if new_inner_pos < SPOTIFY_OGG_HEADER_END {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before the beginning of the ogg stream",
+            ))
+        } else {
+            Ok(new_inner_pos - SPOTIFY_OGG_HEADER_END)
+        }
+    }
+}
+
+impl symphonia::core::io::MediaSource for SpotifyOggSource {
+    fn is_seekable(&self) -> bool {
+        true
     }
 
-    pub async fn play_buzz(&mut self) -> anyhow::Result<()> {
-        let mut play_event = self.audio_thread.sub_on_play_events();
-        let buffer = crate::audio::decode_sound("media/buzz.wav")?;
-
-        // tracing::info!("buzz sound has {} samples", buffer.len());
-        self.audio_thread.play(buffer)?;
-        play_event
-            .recv()
-            .await
-            .context("while waiting on playback start")??;
-        Ok(())
-    }
-
-    pub async fn pause(&mut self) -> anyhow::Result<()> {
-        self.update_session().await?;
-        self.player.pause();
-        self.audio_thread.pause()?;
-        Ok(())
-    }
-
-    pub fn set_playback_speed(&mut self, speed: f32) -> anyhow::Result<()> {
-        self.audio_thread.set_playback_speed(speed)?;
-        Ok(())
-    }
-
-    pub fn set_reverse(&mut self, reversed: bool) -> anyhow::Result<()> {
-        self.audio_thread.set_reverse(reversed)?;
-        Ok(())
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.bytes - SPOTIFY_OGG_HEADER_END)
     }
 }
